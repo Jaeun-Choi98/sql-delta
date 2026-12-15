@@ -1,0 +1,26 @@
+# 실제 값이 들어간 설정 (예시는 example.env.ini 를 커밋)
+env.ini
+
+# 인증서/키
+*.pem
+*.key
+*.crt
+
+# 실행 중 생성되는 파일
+log/
+output/
+
+# 빌드한 바이너리 (cmd/sqldelta 폴더와 이름이 겹치지 않게 경로를 고정)
+/sqldelta
+/sqldelta-server
+/cmd/server/sqldelta-server
+*.exe
+
+# 의존성 (go.mod/go.sum, package-lock.json 으로 복원. 빌드 결과물 cmd/server/build/ 는 커밋)
+vendor/
+web/node_modules/
+
+# OS/에디터
+.DS_Store
+.idea/
+.vscode/

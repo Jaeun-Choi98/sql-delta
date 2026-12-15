@@ -1,0 +1,349 @@
+package diffservice
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"sqldelta/internal/config"
+	"sqldelta/internal/db/entity"
+)
+
+func TestNormalizeIgnoresCommentsWhitespaceCase(t *testing.T) {
+	a := `CREATE OR REPLACE PROCEDURE p_test()
+BEGIN
+  -- 주석
+  SELECT  id, 'Hello'   FROM ` + "`appdb`.`t_user`" + ` WHERE id > 0; /* block */
+END`
+	b := "create or replace procedure P_TEST ( ) begin # maria comment\n select id,'Hello' from t_user where id>0 ; end"
+	na := normalize(a, entity.Maria, "appdb").text
+	nb := normalize(b, entity.Maria, "otherdb").text
+	if na != nb {
+		t.Fatalf("expected equal\n a=%s\n b=%s", na, nb)
+	}
+
+	// 문자열 리터럴 대소문자는 구분한다
+	c := strings.Replace(b, "'Hello'", "'hello'", 1)
+	if normalize(c, entity.Maria, "").text == nb {
+		t.Fatal("string literal case must be significant")
+	}
+}
+
+func TestNormalizeOracle(t *testing.T) {
+	a := `CREATE OR REPLACE FUNCTION "APP"."F_X" (p IN NUMBER) RETURN NUMBER IS
+BEGIN
+  RETURN p * 2; -- double
+END;
+/`
+	b := `create or replace function f_x(P in number) return number is begin return P*2; end;`
+	if x, y := normalize(a, entity.Oracle, "APP").text, normalize(b, entity.Oracle, "DEV").text; x != y {
+		t.Fatalf("expected equal\n a=%s\n b=%s", x, y)
+	}
+	// q-quote 안의 주석 기호는 문자열로 취급
+	if n := normalize(`x := q'[a -- b]';`, entity.Oracle, ""); !strings.Contains(n.text, "q'[a -- b]'") {
+		t.Fatalf("q-quote broken: %s", n.text)
+	}
+}
+
+func TestNormExprOuterParens(t *testing.T) {
+	if normExpr("(`age` > 0)", entity.Maria) != normExpr("age>0", entity.Maria) {
+		t.Fatal("outer parens should be ignored")
+	}
+	if normExpr("(a) + (b)", entity.Maria) == normExpr("a) + (b", entity.Maria) {
+		t.Fatal("unbalanced strip")
+	}
+}
+
+func mariaSchemas() (*entity.Schema, *entity.Schema) {
+	src := entity.NewSchema(entity.Maria, "app")
+	tgt := entity.NewSchema(entity.Maria, "app_dev")
+
+	src.Tables["t_user"] = &entity.Table{
+		Name: "t_user", Comment: "사용자",
+		Columns: []*entity.Column{
+			{Name: "id", Type: "int(11)", Extra: "auto_increment"},
+			{Name: "name", Type: "varchar(200)", Comment: "이름"},
+			{Name: "email", Type: "varchar(100)", Nullable: true},
+			{Name: "status", Type: "char(1)", Default: "'Y'"},
+		},
+		PrimaryKey:  &entity.Constraint{Name: "PRIMARY", Type: entity.ConPrimary, Columns: []string{"id"}},
+		Indexes:     []*entity.Index{{Name: "ix_user_name", Kind: "BTREE", Columns: []string{"`name`"}}},
+		Constraints: []*entity.Constraint{{Name: "ck_status", Type: entity.ConCheck, Check: "`status` in ('Y','N')"}},
+	}
+	tgt.Tables["t_user"] = &entity.Table{
+		Name: "t_user", Comment: "사용자",
+		Columns: []*entity.Column{
+			{Name: "ID", Type: "int(11)", Extra: "auto_increment"}, // 대소문자만 다름
+			{Name: "name", Type: "varchar(100)", Comment: "이름"},
+			{Name: "status", Type: "char(1)", Default: "'N'"},
+			{Name: "old_col", Type: "int(11)", Nullable: true},
+		},
+		PrimaryKey: &entity.Constraint{Name: "PRIMARY", Type: entity.ConPrimary, Columns: []string{"id"}},
+		Indexes: []*entity.Index{
+			{Name: "ix_user_name", Kind: "BTREE", Columns: []string{"`name`", "`status`"}},
+			{Name: "ix_only_target", Kind: "BTREE", Columns: []string{"`old_col`"}},
+		},
+	}
+
+	// 새 테이블 2개: t_order 가 t_order_item 보다 먼저 생성되어야 함
+	src.Tables["t_order_item"] = &entity.Table{
+		Name:       "t_order_item",
+		Columns:    []*entity.Column{{Name: "order_id", Type: "int(11)"}, {Name: "seq", Type: "int(11)"}},
+		PrimaryKey: &entity.Constraint{Type: entity.ConPrimary, Columns: []string{"order_id", "seq"}},
+		Constraints: []*entity.Constraint{{Name: "fk_item_order", Type: entity.ConForeign, Columns: []string{"order_id"},
+			RefTable: "t_order", RefColumns: []string{"id"}, OnDelete: "CASCADE", OnUpdate: "RESTRICT"}},
+	}
+	src.Tables["t_order"] = &entity.Table{
+		Name:       "t_order",
+		Columns:    []*entity.Column{{Name: "id", Type: "int(11)"}, {Name: "user_id", Type: "int(11)"}, {Name: "ordered_at", Type: "date"}},
+		PrimaryKey: &entity.Constraint{Type: entity.ConPrimary, Columns: []string{"id", "ordered_at"}},
+		Indexes:    []*entity.Index{{Name: "ix_order_user", Kind: "BTREE", Columns: []string{"`user_id`"}}},
+		Constraints: []*entity.Constraint{{Name: "fk_order_user", Type: entity.ConForeign, Columns: []string{"user_id"},
+			RefTable: "t_user", RefColumns: []string{"id"}}},
+		Partition: &entity.Partition{Method: "RANGE COLUMNS", Expr: "`ordered_at`", Parts: []entity.PartitionItem{
+			{Name: "p2025", Value: "'2026-01-01'"}, {Name: "pmax", Value: "MAXVALUE"}}},
+	}
+	tgt.Tables["t_legacy"] = &entity.Table{Name: "t_legacy", Columns: []*entity.Column{{Name: "id", Type: "int(11)"}}}
+
+	src.Sequences["seq_a"] = &entity.Sequence{Name: "seq_a", Start: "1", Increment: "1", Min: "1", Max: "9223372036854775806", Cache: "1000"}
+	src.Sequences["seq_b"] = &entity.Sequence{Name: "seq_b", Start: "1", Increment: "10", Min: "1", Max: "999", Cache: "0", Cycle: true}
+	tgt.Sequences["seq_b"] = &entity.Sequence{Name: "seq_b", Start: "1", Increment: "1", Min: "1", Max: "999", Cache: "0", Cycle: true}
+
+	add := func(s *entity.Schema, kind entity.CodeKind, name, ddl string) {
+		s.Codes[s.CodeKey(kind, name)] = &entity.CodeObject{Kind: kind, Name: name, DDL: ddl}
+	}
+	add(src, entity.KindView, "v_user", "CREATE OR REPLACE ALGORITHM=UNDEFINED SQL SECURITY DEFINER VIEW `v_user` AS select `app`.`t_user`.`id` AS `id`, f_mask(`app`.`t_user`.`name`) AS `name` from `app`.`t_user`")
+	add(src, entity.KindFunction, "f_mask", "CREATE OR REPLACE FUNCTION `f_mask`(s varchar(100)) RETURNS varchar(100)\nBEGIN\n  RETURN concat(left(s,1),'***');\nEND")
+	add(src, entity.KindProcedure, "p_same", "CREATE OR REPLACE PROCEDURE `p_same`()\nBEGIN\n  SELECT 1;\nEND")
+	add(tgt, entity.KindProcedure, "p_same", "create or replace procedure p_same() begin -- 같은 본문\n select 1; end")
+	add(src, entity.KindTrigger, "trg_user", "CREATE OR REPLACE TRIGGER `trg_user` BEFORE INSERT ON `t_user` FOR EACH ROW SET NEW.status = 'Y'")
+	add(tgt, entity.KindTrigger, "trg_user", "CREATE OR REPLACE TRIGGER `trg_user` BEFORE INSERT ON `t_user` FOR EACH ROW SET NEW.status = 'N'")
+	add(tgt, entity.KindEvent, "ev_old", "CREATE OR REPLACE EVENT `ev_old` ON SCHEDULE EVERY 1 DAY DO DELETE FROM t_legacy")
+	return src, tgt
+}
+
+func render(r *Result, dropMode string) string {
+	s, _ := Render(r, scriptMeta{Source: "src", Target: "tgt", DropMode: dropMode, GeneratedAt: time.Date(2026, 12, 15, 9, 0, 0, 0, time.Local)})
+	return s
+}
+
+func TestCompareMaria(t *testing.T) {
+	src, tgt := mariaSchemas()
+	r := Compare(src, tgt)
+
+	if len(r.NewTables) != 2 || len(r.DropTables) != 1 || len(r.AlterTables) != 1 {
+		t.Fatalf("tables: new=%d drop=%d alter=%d", len(r.NewTables), len(r.DropTables), len(r.AlterTables))
+	}
+	td := r.AlterTables[0]
+	if len(td.AddColumns) != 1 || td.AddColumns[0].Column.Name != "email" || td.AddColumns[0].After != "name" {
+		t.Fatalf("add columns: %+v", td.AddColumns)
+	}
+	if len(td.ModColumns) != 2 {
+		t.Fatalf("mod columns: %d", len(td.ModColumns))
+	}
+	for _, ch := range td.ModColumns {
+		switch ch.Source.Name {
+		case "name":
+			if !ch.Type || ch.Default || ch.Nullable || ch.Comment {
+				t.Fatalf("name change flags: %+v", ch)
+			}
+		case "status":
+			if !ch.Default || ch.Type {
+				t.Fatalf("status change flags: %+v", ch)
+			}
+		}
+	}
+	if len(td.DropColumns) != 1 || len(td.ModIndexes) != 1 || len(td.DropIndexes) != 1 || len(td.AddConstraints) != 1 {
+		t.Fatalf("drop cols=%d mod idx=%d drop idx=%d add cons=%d", len(td.DropColumns), len(td.ModIndexes), len(td.DropIndexes), len(td.AddConstraints))
+	}
+	if len(r.NewSequences) != 1 || len(r.AlterSequences) != 1 {
+		t.Fatal("sequences")
+	}
+	// p_same 은 공백/주석/대소문자만 달라 동일, trg_user 만 변경
+	if len(r.NewCodes) != 2 || len(r.ModCodes) != 1 || r.ModCodes[0].Name != "trg_user" || len(r.DropCodes) != 1 {
+		t.Fatalf("codes new=%d mod=%d drop=%d", len(r.NewCodes), len(r.ModCodes), len(r.DropCodes))
+	}
+}
+
+func TestRenderMariaOrder(t *testing.T) {
+	src, tgt := mariaSchemas()
+	out := render(Compare(src, tgt), config.DropComment)
+	t.Log("\n" + out)
+
+	// 실행 순서 검증
+	order := []string{
+		"CREATE SEQUENCE `seq_a` START WITH 1",
+		"ALTER SEQUENCE `seq_b` INCREMENT BY 10;",
+		"DROP INDEX `ix_user_name` ON `t_user`;",
+		"CREATE TABLE `t_order` (",
+		"CREATE TABLE `t_order_item` (",
+		"ADD COLUMN `email` varchar(100) NULL AFTER `name`",
+		"MODIFY COLUMN `name` varchar(200) NOT NULL COMMENT '이름' /* type varchar(100) -> varchar(200) */",
+		"CREATE INDEX `ix_order_user` ON `t_order` (`user_id`);",
+		"CREATE INDEX `ix_user_name` ON `t_user` (`name`);",
+		"ALTER TABLE `t_user` ADD CONSTRAINT `ck_status` CHECK (`status` in ('Y','N'));",
+		"ADD CONSTRAINT `fk_order_user` FOREIGN KEY",
+		"CREATE OR REPLACE FUNCTION `f_mask`",
+		"CREATE OR REPLACE ALGORITHM=UNDEFINED SQL SECURITY DEFINER VIEW `v_user` AS select `t_user`.`id`",
+		"CREATE OR REPLACE TRIGGER `trg_user`",
+		"-- DROP EVENT `ev_old`;",
+		"-- DROP INDEX `ix_only_target` ON `t_user`;",
+		"-- ALTER TABLE `t_user` DROP COLUMN `old_col`;",
+		"-- DROP TABLE `t_legacy`;",
+	}
+	pos := 0
+	for _, want := range order {
+		i := strings.Index(out[pos:], want)
+		if i < 0 {
+			t.Fatalf("missing or out of order: %q", want)
+		}
+		pos += i + len(want)
+	}
+
+	for _, must := range []string{
+		"PARTITION BY RANGE COLUMNS(`ordered_at`) (\n  PARTITION `p2025` VALUES LESS THAN ('2026-01-01'),\n  PARTITION `pmax` VALUES LESS THAN (MAXVALUE)\n)",
+		"DELIMITER $$\nCREATE OR REPLACE FUNCTION",
+		"ON DELETE CASCADE;",
+	} {
+		if !strings.Contains(out, must) {
+			t.Fatalf("missing %q", must)
+		}
+	}
+	if strings.Contains(out, "p_same") {
+		t.Fatal("p_same should be identical")
+	}
+	if strings.Contains(out, "ON UPDATE RESTRICT") {
+		t.Fatal("default RESTRICT should be omitted")
+	}
+
+	exec := render(Compare(src, tgt), config.DropExecute)
+	if !strings.Contains(exec, "\nDROP TABLE `t_legacy`;") {
+		t.Fatal("execute mode should emit active drop")
+	}
+}
+
+func TestMariaAutoIncrementInlineIndex(t *testing.T) {
+	src := entity.NewSchema(entity.Maria, "a")
+	tgt := entity.NewSchema(entity.Maria, "a")
+	idx := &entity.Index{Name: "ix_id", Unique: true, Kind: "BTREE", Columns: []string{"`id`"}}
+	src.Tables["t"] = &entity.Table{Name: "t",
+		Columns: []*entity.Column{{Name: "id", Type: "int(11)", Extra: "auto_increment"}, {Name: "code", Type: "varchar(10)"}},
+		Indexes: []*entity.Index{idx}}
+	out := render(Compare(src, tgt), config.DropComment)
+	if !strings.Contains(out, "  UNIQUE KEY `ix_id` (`id`)\n)") || strings.Contains(out, "CREATE UNIQUE INDEX `ix_id`") {
+		t.Fatalf("auto_increment key must be inline:\n%s", out)
+	}
+}
+
+func TestMariaPartitionAppend(t *testing.T) {
+	src := entity.NewSchema(entity.Maria, "a")
+	tgt := entity.NewSchema(entity.Maria, "a")
+	mk := func(parts ...string) *entity.Table {
+		p := &entity.Partition{Method: "RANGE", Expr: "year(`dt`)"}
+		for _, n := range parts {
+			p.Parts = append(p.Parts, entity.PartitionItem{Name: n, Value: strings.TrimPrefix(n, "p")})
+		}
+		return &entity.Table{Name: "t", Columns: []*entity.Column{{Name: "dt", Type: "date"}}, Partition: p}
+	}
+	src.Tables["t"] = mk("p2024", "p2025", "p2026")
+	tgt.Tables["t"] = mk("p2023", "p2024", "p2025")
+	out := render(Compare(src, tgt), config.DropComment)
+	if !strings.Contains(out, "ALTER TABLE `t` ADD PARTITION (\n  PARTITION `p2026` VALUES LESS THAN (2026)\n);") ||
+		!strings.Contains(out, "-- ALTER TABLE `t` DROP PARTITION `p2023`;") {
+		t.Fatalf("partition append:\n%s", out)
+	}
+}
+
+func TestOracleAttributeModify(t *testing.T) {
+	src := entity.NewSchema(entity.Oracle, "APP")
+	tgt := entity.NewSchema(entity.Oracle, "APP_DEV")
+	src.Tables["T_USER"] = &entity.Table{Name: "T_USER", Columns: []*entity.Column{
+		{Name: "ID", Type: "NUMBER(10)"},
+		{Name: "NAME", Type: "VARCHAR2(200 BYTE)", Nullable: true},
+		{Name: "REG_DT", Type: "DATE", Default: "SYSDATE"},
+		{Name: "NOTE", Type: "VARCHAR2(10 BYTE)", Nullable: true, Comment: "비고"},
+	},
+		PrimaryKey: &entity.Constraint{Name: "SYS_C001", Type: entity.ConPrimary, Columns: []string{"ID"}, SystemNamed: true},
+		Constraints: []*entity.Constraint{
+			{Name: "SYS_C002", Type: entity.ConCheck, Check: `"ID" > 0`, SystemNamed: true},
+		},
+		Indexes: []*entity.Index{{Name: "IX_NAME", Kind: "NORMAL", Columns: []string{`UPPER("NAME")`}, Local: false}},
+	}
+	tgt.Tables["T_USER"] = &entity.Table{Name: "T_USER", Columns: []*entity.Column{
+		{Name: "ID", Type: "NUMBER(10)"},
+		{Name: "NAME", Type: "VARCHAR2(100 BYTE)"},
+		{Name: "REG_DT", Type: "DATE", Default: "sysdate  "},
+	},
+		PrimaryKey: &entity.Constraint{Name: "SYS_C999", Type: entity.ConPrimary, Columns: []string{"ID"}, SystemNamed: true},
+		Constraints: []*entity.Constraint{
+			{Name: "SYS_C998", Type: entity.ConCheck, Check: `("ID">0)`, SystemNamed: true},
+		},
+		Indexes: []*entity.Index{{Name: "IX_NAME", Kind: "NORMAL", Columns: []string{`UPPER("NAME")`}}},
+	}
+	src.Codes[src.CodeKey(entity.KindPackageBody, "PKG")] = &entity.CodeObject{Kind: entity.KindPackageBody, Name: "PKG", DDL: "CREATE OR REPLACE PACKAGE BODY pkg IS PROCEDURE run IS BEGIN NULL; END; END;"}
+	src.Codes[src.CodeKey(entity.KindPackage, "PKG")] = &entity.CodeObject{Kind: entity.KindPackage, Name: "PKG", DDL: "CREATE OR REPLACE PACKAGE pkg IS PROCEDURE run; END;"}
+	src.Codes[src.CodeKey(entity.KindJob, "JOB_RUN")] = &entity.CodeObject{Kind: entity.KindJob, Name: "JOB_RUN", DDL: "BEGIN\n  DBMS_SCHEDULER.CREATE_JOB(job_name => 'JOB_RUN', job_type => 'PLSQL_BLOCK', job_action => 'BEGIN pkg.run; END;', repeat_interval => 'FREQ=DAILY', enabled => TRUE);\nEND;"}
+	tgt.Codes[tgt.CodeKey(entity.KindJob, "JOB_RUN")] = &entity.CodeObject{Kind: entity.KindJob, Name: "JOB_RUN", DDL: "BEGIN\n  DBMS_SCHEDULER.CREATE_JOB(job_name => 'JOB_RUN', job_type => 'PLSQL_BLOCK', job_action => 'BEGIN pkg.run; END;', repeat_interval => 'FREQ=HOURLY', enabled => TRUE);\nEND;"}
+
+	r := Compare(src, tgt)
+	out := render(r, config.DropComment)
+	t.Log("\n" + out)
+
+	td := r.AlterTables[0]
+	if td.PrimaryKeyChanged || len(td.ModConstraints) != 0 || len(td.AddConstraints) != 0 || len(td.ModIndexes) != 0 {
+		t.Fatalf("system-named constraints should match by definition: %+v", td)
+	}
+	for _, want := range []string{
+		// NAME: 타입 + NULL 허용만 변경 (기본값은 그대로)
+		`ALTER TABLE "T_USER" MODIFY ("NAME" VARCHAR2(200 BYTE) NULL);`,
+		`ALTER TABLE "T_USER" ADD (` + "\n" + `  "NOTE" VARCHAR2(10 BYTE)` + "\n);",
+		`COMMENT ON COLUMN "T_USER"."NOTE" IS '비고';`,
+		"CREATE OR REPLACE PACKAGE pkg IS PROCEDURE run; END;\n/",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("missing %q", want)
+		}
+	}
+	if strings.Contains(out, `"REG_DT"`) {
+		t.Fatal("REG_DT default differs only in case/space")
+	}
+	// 패키지 명세 → 본문, 잡은 삭제 후 생성
+	if strings.Index(out, "PACKAGE pkg") > strings.Index(out, "PACKAGE BODY pkg") {
+		t.Fatal("package spec must precede body")
+	}
+	dropJob := strings.Index(out, "\nBEGIN\n  DBMS_SCHEDULER.DROP_JOB(job_name => 'JOB_RUN', force => TRUE);\nEND;\n/")
+	if dropJob < 0 || dropJob > strings.Index(out, "FREQ=DAILY") {
+		t.Fatal("modified job must be dropped (active) before re-create")
+	}
+}
+
+func TestTopoSortCycle(t *testing.T) {
+	ordered, cyclic := topoSort([]string{"a", "b", "c"}, map[string][]string{"a": {"b"}, "b": {"a"}}, func(string) int { return 0 })
+	if len(ordered) != 3 || ordered[0] != "c" || len(cyclic) != 2 {
+		t.Fatalf("ordered=%v cyclic=%v", ordered, cyclic)
+	}
+}
+
+func TestChanges(t *testing.T) {
+	src, tgt := mariaSchemas()
+	got := map[string]string{}
+	for _, c := range Changes(Compare(src, tgt)) {
+		got[c.Action+" "+c.Kind+" "+c.Table+"."+c.Name] = c.Detail
+	}
+	want := map[string]string{
+		"alter COLUMN t_user.name":           "타입 varchar(100) → varchar(200)",
+		"alter COLUMN t_user.status":         "기본값 'N' → 'Y'",
+		"alter INDEX t_user.ix_user_name":    "(`name`)",
+		"create CONSTRAINT t_user.ck_status": "CHECK (`status` in ('Y','N'))",
+		"drop COLUMN t_user.old_col":         "int(11)",
+		"alter SEQUENCE .seq_b":              "INCREMENT BY 10",
+		"alter TRIGGER .trg_user":            "본문 변경",
+		"drop EVENT .ev_old":                 "",
+		"create TABLE .t_order":              "컬럼 3개",
+	}
+	for k, v := range want {
+		if d, ok := got[k]; !ok || d != v {
+			t.Errorf("%s: got %q (present=%v), want %q", k, d, ok, v)
+		}
+	}
+}

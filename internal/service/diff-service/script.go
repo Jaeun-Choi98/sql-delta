@@ -1,0 +1,120 @@
+package diffservice
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	"sqldelta/internal/config"
+)
+
+type scriptMeta struct {
+	Source, Target string // 접속 요약
+	DropMode       string
+	GeneratedAt    time.Time
+}
+
+// 비교 결과를 실행 가능한 스크립트 텍스트로 만든다. 스크립트 헤더에 넣은 주의 사항도 함께 돌려준다.
+func Render(r *Result, meta scriptMeta) (string, []string) {
+	d := newDialect(r.Source.DBType)
+	sections, warnings := buildSections(r, d)
+	warnings = append(append(append([]string{}, r.Source.Warnings...), r.Target.Warnings...), warnings...)
+
+	var b strings.Builder
+	line := strings.Repeat("=", 72)
+	fmt.Fprintf(&b, "-- %s\n", line)
+	b.WriteString("-- sqldelta 스키마 동기화 스크립트\n")
+	fmt.Fprintf(&b, "-- 생성 시각 : %s\n", meta.GeneratedAt.Format("2006-01-02 15:04:05"))
+	fmt.Fprintf(&b, "-- 기준(SOURCE): %s\n", meta.Source)
+	fmt.Fprintf(&b, "-- 대상(TARGET): %s  ← 이 DB 에서 실행\n", meta.Target)
+	if meta.DropMode == config.DropComment {
+		b.WriteString("-- 삭제 처리 : 타겟에만 있는 객체의 DROP 문은 주석으로 출력됩니다. 검토 후 주석을 해제해 실행하십시오.\n")
+	} else {
+		b.WriteString("-- 삭제 처리 : 타겟에만 있는 객체의 DROP 문이 실행문으로 포함되어 있습니다.\n")
+	}
+	b.WriteString("-- 요약\n")
+	for _, s := range Summary(r) {
+		fmt.Fprintf(&b, "--   %s\n", s)
+	}
+	if len(warnings) > 0 {
+		b.WriteString("-- 주의\n")
+		for _, w := range warnings {
+			fmt.Fprintf(&b, "--   - %s\n", w)
+		}
+	}
+	fmt.Fprintf(&b, "-- %s\n", line)
+
+	if r.Empty() {
+		b.WriteString("\n-- 차이가 없습니다.\n")
+		return b.String(), warnings
+	}
+
+	no := 0
+	for _, sec := range sections {
+		if len(sec.stmts) == 0 {
+			continue
+		}
+		no++
+		fmt.Fprintf(&b, "\n-- [%d] %s\n-- %s\n", no, sec.title, strings.Repeat("-", 72))
+		for _, s := range sec.stmts {
+			switch {
+			case s.note:
+				b.WriteString(commentOut(s.sql))
+			case s.drop && meta.DropMode == config.DropComment:
+				b.WriteString(commentOut(d.format(s)))
+			default:
+				b.WriteString(d.format(s))
+			}
+			b.WriteString("\n")
+		}
+	}
+	return b.String(), warnings
+}
+
+func commentOut(s string) string {
+	lines := strings.Split(strings.TrimRight(s, "\n"), "\n")
+	for i, l := range lines {
+		lines[i] = "-- " + l
+	}
+	return strings.Join(lines, "\n") + "\n"
+}
+
+// 객체 종류별 생성/변경/삭제 건수
+func Summary(r *Result) []string {
+	alterCols := 0
+	for _, t := range r.AlterTables {
+		alterCols += len(t.AddColumns) + len(t.ModColumns) + len(t.DropColumns)
+	}
+	count := func(kind string) (n [3]int) {
+		for _, c := range r.NewCodes {
+			if string(c.Kind) == kind {
+				n[0]++
+			}
+		}
+		for _, c := range r.ModCodes {
+			if string(c.Kind) == kind {
+				n[1]++
+			}
+		}
+		for _, c := range r.DropCodes {
+			if string(c.Kind) == kind {
+				n[2]++
+			}
+		}
+		return n
+	}
+
+	out := []string{
+		fmt.Sprintf("%-14s 생성 %d / 변경 %d (컬럼 변경 %d건) / 삭제 %d", "TABLE", len(r.NewTables), len(r.AlterTables), alterCols, len(r.DropTables)),
+		fmt.Sprintf("%-14s 생성 %d / 변경 %d / 삭제 %d", "SEQUENCE", len(r.NewSequences), len(r.AlterSequences), len(r.DropSequences)),
+	}
+	kinds := []string{"VIEW", "FUNCTION", "PROCEDURE", "TRIGGER", "EVENT"}
+	if r.Source.DBType == "oracle" {
+		kinds = []string{"VIEW", "FUNCTION", "PROCEDURE", "PACKAGE", "PACKAGE BODY", "TRIGGER", "JOB"}
+	}
+	for _, k := range kinds {
+		n := count(k)
+		out = append(out, fmt.Sprintf("%-14s 생성 %d / 교체 %d / 삭제 %d", k, n[0], n[1], n[2]))
+	}
+	return out
+}

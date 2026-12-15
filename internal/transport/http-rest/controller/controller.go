@@ -1,0 +1,141 @@
+package controller
+
+import (
+	"context"
+	"crypto/subtle"
+	"errors"
+	"net/http"
+
+	"sqldelta/internal/config"
+	"sqldelta/internal/service"
+	"sqldelta/internal/transport/http-rest/http-utils/httperr"
+	"sqldelta/internal/transport/http-rest/http-utils/jwt"
+	"sqldelta/internal/transport/http-rest/middleware"
+	"sqldelta/internal/transport/http-rest/request"
+	"sqldelta/internal/transport/http-rest/response"
+
+	"github.com/Jaeun-Choi98/modules/logger"
+	"github.com/gin-gonic/gin"
+)
+
+type Controller struct {
+	Router     *gin.Engine
+	ApiService service.APIServiceInterface
+	Config     *config.Configuration
+}
+
+func NewController(router *gin.Engine, apiService service.APIServiceInterface, config *config.Configuration) *Controller {
+	controller := &Controller{
+		Router:     router,
+		ApiService: apiService,
+		Config:     config,
+	}
+	controller.RoutePath()
+	return controller
+}
+
+func (c *Controller) RoutePath() {
+	c.Router.Use(middleware.LogMiddleware())
+	c.Router.Use(middleware.ErrorMiddleware())
+
+	api := c.Router.Group("/api")
+	api.POST("/auth/login", c.HandleLogin)
+	api.POST("/auth/logout", c.HandleLogout)
+
+	auth := api.Group("")
+	auth.Use(middleware.JWTMiddleware())
+	auth.GET("/auth/me", c.HandleMe)
+	auth.POST("/connection/test", c.HandleConnectionTest)
+	auth.POST("/compare", c.HandleCompare)
+
+	// 웹 화면 (web/ 빌드 결과물)
+	c.Router.Use(middleware.SpaHandlerRoot("build"))
+}
+
+func (c *Controller) HandleLogin(ctx *gin.Context) {
+	var req request.LoginRequest
+	if err := ctx.ShouldBindJSON(&req); err != nil {
+		ctx.Error(httperr.BADREQUEST.Add(err, response.INVAILD_DATA.Add("요청 형식이 올바르지 않습니다")))
+		return
+	}
+
+	idOK := subtle.ConstantTimeCompare([]byte(req.ID), []byte(config.AdminID)) == 1
+	pwOK := subtle.ConstantTimeCompare([]byte(req.Password), []byte(config.AdminPassword)) == 1
+	if !idOK || !pwOK {
+		logger.Warnf("[REST] login failed: id=%q, remote=%s", req.ID, ctx.ClientIP())
+		ctx.Error(httperr.UNAUTHORIZED.Add(errors.New("[REST] invalid login"), response.INVALID_LOGIN.Add("아이디 또는 비밀번호가 올바르지 않습니다")))
+		return
+	}
+
+	token, err := jwt.NewJwtHS256(req.ID)
+	if err != nil {
+		ctx.Error(httperr.INNER_ERROR.Add(err, response.FAIL.Add("로그인 처리 중 오류가 발생했습니다")))
+		return
+	}
+	setJwtCookie(ctx, token, int(jwt.TTL.Seconds()))
+	logger.Infof("[REST] login: id=%q, remote=%s", req.ID, ctx.ClientIP())
+	ctx.JSON(http.StatusOK, response.SUCCESS.Add(gin.H{"name": req.ID}))
+}
+
+func (c *Controller) HandleLogout(ctx *gin.Context) {
+	setJwtCookie(ctx, "", -1)
+	ctx.JSON(http.StatusOK, response.SUCCESS)
+}
+
+func (c *Controller) HandleMe(ctx *gin.Context) {
+	ctx.JSON(http.StatusOK, response.SUCCESS.Add(gin.H{"name": ctx.GetString("name")}))
+}
+
+func setJwtCookie(ctx *gin.Context, value string, maxAge int) {
+	http.SetCookie(ctx.Writer, &http.Cookie{
+		Name:     middleware.JwtCookie,
+		Value:    value,
+		MaxAge:   maxAge,
+		Path:     "/",
+		HttpOnly: true,
+		SameSite: http.SameSiteStrictMode,
+		Secure:   ctx.Request.TLS != nil,
+	})
+}
+
+func (c *Controller) HandleConnectionTest(ctx *gin.Context) {
+	var req request.ConnectionTestRequest
+	if err := ctx.ShouldBindJSON(&req); err != nil {
+		ctx.Error(httperr.BADREQUEST.Add(err, response.INVAILD_DATA.Add("요청 형식이 올바르지 않습니다")))
+		return
+	}
+	db, err := req.Database.ToConfig("접속 정보")
+	if err != nil {
+		ctx.Error(httperr.BADREQUEST.Add(err, response.INVAILD_DATA.Add(err.Error())))
+		return
+	}
+	if err := c.ApiService.TestConnection(ctx.Request.Context(), db); err != nil {
+		ctx.Error(httperr.BADREQUEST.Add(err, response.DB_CONNECT_ERR.Add("접속에 실패했습니다: "+err.Error())))
+		return
+	}
+	ctx.JSON(http.StatusOK, response.SUCCESS)
+}
+
+func (c *Controller) HandleCompare(ctx *gin.Context) {
+	var req request.CompareRequest
+	if err := ctx.ShouldBindJSON(&req); err != nil {
+		ctx.Error(httperr.BADREQUEST.Add(err, response.INVAILD_DATA.Add("요청 형식이 올바르지 않습니다")))
+		return
+	}
+	source, target, dropMode, err := req.ToConfig()
+	if err != nil {
+		ctx.Error(httperr.BADREQUEST.Add(err, response.INVAILD_DATA.Add(err.Error())))
+		return
+	}
+
+	logger.Infof("[REST] compare requested by %s: %s -> %s", ctx.GetString("name"), source.Describe(), target.Describe())
+	out, err := c.ApiService.Compare(ctx.Request.Context(), source, target, dropMode)
+	if err != nil {
+		if errors.Is(err, context.Canceled) {
+			return // 브라우저가 요청을 취소함
+		}
+		ctx.Error(httperr.INNER_ERROR.Add(err, response.FAIL.Add("비교에 실패했습니다: "+err.Error())))
+		return
+	}
+	ctx.JSON(http.StatusOK, response.SUCCESS.Add(response.NewCompareResponse(out)))
+}

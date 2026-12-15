@@ -1,0 +1,53 @@
+.filters {
+  display: flex;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+
+.active {
+  border-color: var(--color-text);
+}
+
+.scroll {
+  max-height: 560px;
+  overflow: auto;
+  border-top: 1px solid var(--color-border);
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: var(--text-sm);
+}
+
+.table th {
+  position: sticky;
+  top: 0;
+  background: var(--color-bg);
+  color: var(--color-text-muted);
+  font-weight: 500;
+  text-align: left;
+}
+
+.table th,
+.table td {
+  padding: var(--space-2);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.action { width: 64px; }
+.kind { width: 120px; }
+.table_ { width: 160px; }
+.name { width: 200px; }
+
+.ellipsis {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 글자는 기본색으로 두고 왼쪽 표시선으로 구분한다 (경고색은 작은 글자에 대비가 부족함) */
+.create { box-shadow: inset 3px 0 0 var(--color-success); }
+.alter { box-shadow: inset 3px 0 0 var(--color-warning); }
+.drop { box-shadow: inset 3px 0 0 var(--color-danger); }
