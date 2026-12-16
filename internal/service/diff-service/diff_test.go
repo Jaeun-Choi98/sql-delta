@@ -347,3 +347,70 @@ func TestChanges(t *testing.T) {
 		}
 	}
 }
+
+func TestOracleTablespaces(t *testing.T) {
+	src := entity.NewSchema(entity.Oracle, "APP")
+	tgt := entity.NewSchema(entity.Oracle, "APP_DEV")
+	src.Tables["T_NEW"] = &entity.Table{Name: "T_NEW",
+		Columns:     []*entity.Column{{Name: "ID", Type: "NUMBER(10)"}, {Name: "CODE", Type: "VARCHAR2(10 BYTE)"}, {Name: "DT", Type: "DATE"}},
+		PrimaryKey:  &entity.Constraint{Name: "PK_NEW", Type: entity.ConPrimary, Columns: []string{"ID", "DT"}},
+		Constraints: []*entity.Constraint{{Name: "UK_NEW", Type: entity.ConUnique, Columns: []string{"CODE", "DT"}}},
+		Indexes:     []*entity.Index{{Name: "IX_NEW_DT", Kind: "NORMAL", Columns: []string{`"DT"`}, Local: true}},
+		Partition:   &entity.Partition{Method: "RANGE", Expr: `"DT"`, Parts: []entity.PartitionItem{{Name: "P1", Value: "MAXVALUE"}}},
+	}
+	old := &entity.Table{Name: "T_OLD", Columns: []*entity.Column{{Name: "ID", Type: "NUMBER(10)"}}}
+	src.Tables["T_OLD"] = &entity.Table{Name: "T_OLD", Columns: old.Columns,
+		Indexes: []*entity.Index{{Name: "IX_OLD", Kind: "NORMAL", Columns: []string{`"ID"`}}}}
+	tgt.Tables["T_OLD"] = old
+
+	r := Compare(src, tgt)
+	meta := scriptMeta{Source: "src", Target: "tgt", DropMode: config.DropComment, GeneratedAt: time.Date(2026, 12, 16, 9, 0, 0, 0, time.Local)}
+
+	// 지정하지 않으면 TABLESPACE 절이 없다
+	if s, _ := Render(r, meta); strings.Contains(s, "TABLESPACE") {
+		t.Fatalf("no tablespace expected:\n%s", s)
+	}
+
+	meta.Tablespaces = config.Tablespaces{Table: "APP_DATA", Index: "APP_IDX"}
+	s, _ := Render(r, meta)
+	t.Log("\n" + s)
+	for _, want := range []string{
+		`-- 테이블스페이스: 테이블 APP_DATA / 인덱스 APP_IDX (새로 만드는 객체에만 적용)`,
+		`CONSTRAINT "PK_NEW" PRIMARY KEY ("ID", "DT") USING INDEX TABLESPACE APP_IDX`,
+		`CONSTRAINT "UK_NEW" UNIQUE ("CODE", "DT") USING INDEX TABLESPACE APP_IDX`,
+		")\nTABLESPACE APP_DATA\nPARTITION BY RANGE",
+		`CREATE INDEX "IX_NEW_DT" ON "T_NEW" ("DT") TABLESPACE APP_IDX LOCAL;`,
+		`CREATE INDEX "IX_OLD" ON "T_OLD" ("ID") TABLESPACE APP_IDX;`,
+	} {
+		if !strings.Contains(s, want) {
+			t.Errorf("missing %q", want)
+		}
+	}
+
+	// 인덱스만 지정
+	meta.Tablespaces = config.Tablespaces{Index: "APP_IDX"}
+	s, _ = Render(r, meta)
+	if strings.Contains(s, "\nTABLESPACE ") || !strings.Contains(s, "테이블 (계정 기본값) / 인덱스 APP_IDX") {
+		t.Errorf("index only:\n%s", s)
+	}
+
+	// maria 는 무시하고 주의 사항을 남긴다
+	ms, mt := mariaSchemas()
+	meta.Tablespaces = config.Tablespaces{Table: "X"}
+	s, warns := Render(Compare(ms, mt), meta)
+	if strings.Contains(s, "TABLESPACE X") || !strings.Contains(strings.Join(warns, "\n"), "Oracle 에서만") {
+		t.Errorf("maria should ignore tablespaces: %v", warns)
+	}
+}
+
+func TestTablespaceValidate(t *testing.T) {
+	ok := config.Tablespaces{Table: " app_data ", Index: "IDX$1#"}.Normalize()
+	if ok.Table != "APP_DATA" || ok.Validate() != nil {
+		t.Fatalf("valid: %+v %v", ok, ok.Validate())
+	}
+	for _, bad := range []string{"1ABC", "A B", `"X"`, "X;DROP", "가나"} {
+		if (config.Tablespaces{Table: bad}).Validate() == nil {
+			t.Errorf("%q should be invalid", bad)
+		}
+	}
+}

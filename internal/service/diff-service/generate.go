@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strings"
 
+	"sqldelta/internal/config"
 	"sqldelta/internal/db/entity"
 )
 
@@ -47,9 +48,9 @@ type dialect interface {
 	warnings() []string
 }
 
-func newDialect(t entity.DBType) dialect {
+func newDialect(t entity.DBType, ts config.Tablespaces) dialect {
 	if t == entity.Oracle {
-		return &oracleDialect{}
+		return &oracleDialect{ts: ts}
 	}
 	return &mariaDialect{}
 }

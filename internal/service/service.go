@@ -2,12 +2,19 @@ package service
 
 import (
 	"context"
+	"errors"
 
 	"sqldelta/internal/config"
 	diffservice "sqldelta/internal/service/diff-service"
 )
 
+// 보관 기간이 지났거나 없는 비교 결과
+var ErrCompareNotFound = errors.New("compare result not found")
+
 type APIServiceInterface interface {
 	TestConnection(ctx context.Context, db config.DatabaseConfig) error
-	Compare(ctx context.Context, source, target config.DatabaseConfig, dropMode string) (*diffservice.Output, error)
+	// 비교하고 결과를 보관한다. 돌려준 ID 로 RenderScript 를 호출할 수 있다.
+	Compare(ctx context.Context, source, target config.DatabaseConfig, dropMode string, ts config.Tablespaces) (string, *diffservice.Output, error)
+	// 보관한 비교 결과로 TABLESPACE 만 바꿔 스크립트를 다시 만든다.
+	RenderScript(id string, ts config.Tablespaces) (*diffservice.Output, error)
 }

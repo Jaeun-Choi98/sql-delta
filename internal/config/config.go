@@ -29,8 +29,9 @@ type Configuration struct {
 	Source DatabaseConfig // 기준 DB: 이 상태로 맞춘다
 	Target DatabaseConfig // 변경 대상 DB: 생성된 스크립트를 실행할 곳
 
-	OutputDir string
-	DropMode  string
+	OutputDir   string
+	DropMode    string
+	Tablespaces Tablespaces // oracle: 새로 만드는 테이블/인덱스의 TABLESPACE
 
 	LogLevel string
 }
@@ -61,10 +62,17 @@ func NewConfiguration(path string) (*Configuration, error) {
 		Target:     loadDatabase(cfgFile.Section("TARGET")),
 		OutputDir:  cfgFile.Section("OUTPUT").Key("DIR").MustString("output"),
 		DropMode:   strings.ToLower(cfgFile.Section("OUTPUT").Key("DROP_MODE").MustString(DropComment)),
-		LogLevel:   cfgFile.Section("LOG").Key("LEVEL").MustString("INFO"),
+		Tablespaces: Tablespaces{
+			Table: cfgFile.Section("OUTPUT").Key("TABLE_TABLESPACE").MustString(""),
+			Index: cfgFile.Section("OUTPUT").Key("INDEX_TABLESPACE").MustString(""),
+		}.Normalize(),
+		LogLevel: cfgFile.Section("LOG").Key("LEVEL").MustString("INFO"),
 	}
 
 	if err := ValidateDropMode(config.DropMode); err != nil {
+		return nil, fmt.Errorf("[OUTPUT] %w", err)
+	}
+	if err := config.Tablespaces.Validate(); err != nil {
 		return nil, fmt.Errorf("[OUTPUT] %w", err)
 	}
 	return config, nil

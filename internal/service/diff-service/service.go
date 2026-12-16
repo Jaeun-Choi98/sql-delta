@@ -21,10 +21,11 @@ type Output struct {
 	Warnings    []string
 	FileName    string // 기본 파일 이름 sync_<source>_to_<target>_<시각>.sql
 	GeneratedAt time.Time
+	meta        scriptMeta
 }
 
 // 메타데이터 추출 → 비교 → 스크립트 생성
-func Generate(ctx context.Context, source, target config.DatabaseConfig, dropMode string) (*Output, error) {
+func Generate(ctx context.Context, source, target config.DatabaseConfig, dropMode string, ts config.Tablespaces) (*Output, error) {
 	src, err := extract(ctx, "SOURCE", source)
 	if err != nil {
 		return nil, err
@@ -36,25 +37,37 @@ func Generate(ctx context.Context, source, target config.DatabaseConfig, dropMod
 
 	result := Compare(src, tgt)
 	now := time.Now()
-	script, warnings := Render(result, scriptMeta{
-		Source:      source.Describe(),
-		Target:      target.Describe(),
-		DropMode:    dropMode,
-		GeneratedAt: now,
-	})
-
-	return &Output{
+	out := &Output{
 		Result:      result,
-		Script:      script,
-		Warnings:    warnings,
 		FileName:    fmt.Sprintf("sync_%s_to_%s_%s.sql", source.SchemaName(), target.SchemaName(), now.Format("20060102_150405")),
 		GeneratedAt: now,
-	}, nil
+		meta: scriptMeta{
+			Source:      source.Describe(),
+			Target:      target.Describe(),
+			DropMode:    dropMode,
+			Tablespaces: ts,
+			GeneratedAt: now,
+		},
+	}
+	out.Script, out.Warnings = Render(result, out.meta)
+	return out, nil
+}
+
+// DB 를 다시 읽지 않고 같은 비교 결과로 TABLESPACE 만 바꿔 스크립트를 다시 만든다.
+func (o *Output) WithTablespaces(ts config.Tablespaces) *Output {
+	n := *o
+	n.meta.Tablespaces = ts
+	n.Script, n.Warnings = Render(o.Result, n.meta)
+	return &n
+}
+
+func (o *Output) Tablespaces() config.Tablespaces {
+	return o.meta.Tablespaces
 }
 
 // CLI: 스크립트를 파일로 저장하고 저장 경로를 돌려준다. outPath 가 비면 [OUTPUT] DIR 아래 기본 이름으로 저장한다.
 func Run(ctx context.Context, cfg *config.Configuration, outPath string) (*Output, string, error) {
-	out, err := Generate(ctx, cfg.Source, cfg.Target, cfg.DropMode)
+	out, err := Generate(ctx, cfg.Source, cfg.Target, cfg.DropMode, cfg.Tablespaces)
 	if err != nil {
 		return nil, "", err
 	}

@@ -74,6 +74,23 @@
   padding-left: var(--space-4);
 }
 
+.tablespaces {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+}
+
+.tablespaceFields {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-4);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
 .tabs {
   display: flex;
   gap: var(--space-4);

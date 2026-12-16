@@ -7,12 +7,13 @@ type BaseResponse struct {
 }
 
 var (
-	SUCCESS        = NewBaseResponse(0)
-	FAIL           = NewBaseResponse(1)
-	INVAILD_DATA   = NewBaseResponse(5)
-	INVALID_TOKEN  = NewBaseResponse(6)
-	DB_CONNECT_ERR = NewBaseResponse(30)
-	INVALID_LOGIN  = NewBaseResponse(100)
+	SUCCESS         = NewBaseResponse(0)
+	FAIL            = NewBaseResponse(1)
+	INVAILD_DATA    = NewBaseResponse(5)
+	INVALID_TOKEN   = NewBaseResponse(6)
+	DB_CONNECT_ERR  = NewBaseResponse(30)
+	COMPARE_EXPIRED = NewBaseResponse(40) // 보관한 비교 결과가 없음 (만료/서버 재시작)
+	INVALID_LOGIN   = NewBaseResponse(100)
 )
 
 func NewBaseResponse(result int) *BaseResponse {

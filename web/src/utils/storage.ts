@@ -1,4 +1,4 @@
-import type { DatabaseInput, DbType, DropMode } from '../api/sqldelta'
+import type { DatabaseInput, DbType, DropMode, Tablespaces } from '../api/sqldelta'
 
 // 비밀번호를 뺀 접속 정보만 브라우저에 기억한다.
 export type SavedDatabase = Omit<DatabaseInput, 'password' | 'type'>
@@ -8,6 +8,7 @@ export interface SavedSettings {
   source: SavedDatabase
   target: SavedDatabase
   dropMode: DropMode
+  tablespaces: Tablespaces // oracle 결과 화면에서 입력
 }
 
 const KEY = 'sqldelta.settings'
@@ -24,6 +25,7 @@ export function loadSettings(): SavedSettings {
     source: emptyDatabase('maria'),
     target: emptyDatabase('maria'),
     dropMode: 'comment',
+    tablespaces: { tableTablespace: '', indexTablespace: '' },
   }
   try {
     const raw = localStorage.getItem(KEY)
@@ -36,6 +38,7 @@ export function loadSettings(): SavedSettings {
       source: { ...fallback.source, ...parsed.source },
       target: { ...fallback.target, ...parsed.target },
       dropMode: parsed.dropMode === 'execute' ? 'execute' : 'comment',
+      tablespaces: { ...fallback.tablespaces, ...parsed.tablespaces },
     }
   } catch {
     return fallback

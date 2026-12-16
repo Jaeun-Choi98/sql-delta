@@ -5,10 +5,12 @@ import (
 	"regexp"
 	"strings"
 
+	"sqldelta/internal/config"
 	"sqldelta/internal/db/entity"
 )
 
 type oracleDialect struct {
+	ts    config.Tablespaces // 새로 만드는 테이블/인덱스의 TABLESPACE. 비면 생략
 	warns []string
 }
 
@@ -61,9 +63,9 @@ func (o *oracleDialect) constraintClause(c *entity.Constraint) string {
 	}
 	switch c.Type {
 	case entity.ConPrimary:
-		return name + "PRIMARY KEY (" + o.qList(c.Columns) + ")"
+		return name + "PRIMARY KEY (" + o.qList(c.Columns) + ")" + o.usingIndex()
 	case entity.ConUnique:
-		return name + "UNIQUE (" + o.qList(c.Columns) + ")"
+		return name + "UNIQUE (" + o.qList(c.Columns) + ")" + o.usingIndex()
 	case entity.ConCheck:
 		return name + "CHECK (" + c.Check + ")"
 	}
@@ -76,6 +78,14 @@ func (o *oracleDialect) constraintClause(c *entity.Constraint) string {
 		s += " ON DELETE " + c.OnDelete
 	}
 	return s
+}
+
+// PK/UNIQUE 제약이 새로 만드는 인덱스의 TABLESPACE
+func (o *oracleDialect) usingIndex() string {
+	if o.ts.Index == "" {
+		return ""
+	}
+	return " USING INDEX TABLESPACE " + o.ts.Index
 }
 
 func (o *oracleDialect) createTable(t *entity.Table) []stmt {
@@ -93,6 +103,9 @@ func (o *oracleDialect) createTable(t *entity.Table) []stmt {
 	}
 
 	sql := fmt.Sprintf("CREATE TABLE %s (\n%s\n)", o.q(t.Name), strings.Join(lines, ",\n"))
+	if o.ts.Table != "" {
+		sql += "\nTABLESPACE " + o.ts.Table
+	}
 	if t.Partition != nil {
 		sql += "\n" + o.partitionClause(t.Partition)
 	}
@@ -288,6 +301,9 @@ func (o *oracleDialect) createIndex(table string, idx *entity.Index) stmt {
 		kind = "UNIQUE "
 	}
 	s := fmt.Sprintf("CREATE %sINDEX %s ON %s (%s)", kind, o.q(idx.Name), o.q(table), strings.Join(idx.Columns, ", "))
+	if o.ts.Index != "" {
+		s += " TABLESPACE " + o.ts.Index
+	}
 	if idx.Local {
 		s += " LOCAL"
 	}

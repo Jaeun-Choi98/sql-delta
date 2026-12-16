@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { errorMessage, isAbortError } from '../api/client'
-import { compare, type CompareResult, type DbType, type DropMode } from '../api/sqldelta'
+import { compare, renderScript, type CompareResult, type DbType, type DropMode, type Tablespaces } from '../api/sqldelta'
 import ChangeTable from '../components/ChangeTable'
 import DbForm from '../components/DbForm'
 import ScriptView from '../components/ScriptView'
@@ -15,6 +15,8 @@ type RunState =
   | { status: 'done'; result: CompareResult }
 
 type Tab = 'changes' | 'script'
+
+const NO_TABLESPACES: Tablespaces = { tableTablespace: '', indexTablespace: '' }
 
 export default function ComparePage() {
   const [settings, setSettings] = useState<SavedSettings>(loadSettings)
@@ -46,6 +48,7 @@ export default function ComparePage() {
         { ...settings.source, type: settings.type, password: passwords.source },
         { ...settings.target, type: settings.type, password: passwords.target },
         settings.dropMode,
+        settings.type === 'oracle' ? settings.tablespaces : NO_TABLESPACES,
         controller.signal,
       )
       setRun({ status: 'done', result })
@@ -127,13 +130,27 @@ export default function ComparePage() {
       </form>
 
       <section className={styles.result} aria-live="polite">
-        <ResultView run={run} />
+        <ResultView
+          run={run}
+          tablespaces={settings.tablespaces}
+          onTablespacesChange={(tablespaces) => setSettings((s) => ({ ...s, tablespaces }))}
+          onScriptChange={(script, warnings) =>
+            setRun((r) => (r.status === 'done' ? { status: 'done', result: { ...r.result, script, warnings } } : r))
+          }
+        />
       </section>
     </main>
   )
 }
 
-function ResultView({ run }: { run: RunState }) {
+interface ResultViewProps {
+  run: RunState
+  tablespaces: Tablespaces
+  onTablespacesChange: (value: Tablespaces) => void
+  onScriptChange: (script: string, warnings: string[]) => void
+}
+
+function ResultView({ run, tablespaces, onTablespacesChange, onScriptChange }: ResultViewProps) {
   const [tab, setTab] = useState<Tab>('changes')
   const [notice, setNotice] = useState('')
 
@@ -202,6 +219,18 @@ function ResultView({ run }: { run: RunState }) {
         </div>
       )}
 
+      {result.dbType === 'oracle' && result.changes.length > 0 && (
+        <TablespaceForm
+          compareId={result.id}
+          value={tablespaces}
+          onChange={onTablespacesChange}
+          onApplied={(r) => {
+            onScriptChange(r.script, r.warnings)
+            setTab('script')
+          }}
+        />
+      )}
+
       {result.changes.length === 0 ? (
         <p>차이가 없습니다.</p>
       ) : (
@@ -220,3 +249,77 @@ function ResultView({ run }: { run: RunState }) {
     </div>
   )
 }
+
+type ApplyState = { status: 'idle' } | { status: 'applying' } | { status: 'applied' } | { status: 'error'; message: string }
+
+interface TablespaceFormProps {
+  compareId: string
+  value: Tablespaces
+  onChange: (value: Tablespaces) => void
+  onApplied: (result: { script: string; warnings: string[] }) => void
+}
+
+// oracle: 새로 만드는 테이블/인덱스의 TABLESPACE 를 지정해 스크립트만 다시 만든다 (DB 를 다시 읽지 않음).
+function TablespaceForm({ compareId, value, onChange, onApplied }: TablespaceFormProps) {
+  const [apply, setApply] = useState<ApplyState>({ status: 'idle' })
+  const applying = apply.status === 'applying'
+
+  const set = (key: keyof Tablespaces, v: string) => {
+    onChange({ ...value, [key]: v })
+    setApply({ status: 'idle' })
+  }
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    setApply({ status: 'applying' })
+    try {
+      onApplied(await renderScript(compareId, value))
+      setApply({ status: 'applied' })
+    } catch (err) {
+      setApply({ status: 'error', message: errorMessage(err) })
+    }
+  }
+
+  return (
+    <form onSubmit={submit} className={styles.tablespaces}>
+      <fieldset disabled={applying} className={styles.tablespaceFields}>
+        <div className={styles.option}>
+          <label htmlFor="ts-table">테이블 테이블스페이스</label>
+          <input
+            id="ts-table"
+            value={value.tableTablespace}
+            onChange={(e) => set('tableTablespace', e.target.value)}
+            placeholder="계정 기본값"
+            pattern={TABLESPACE_PATTERN}
+            title={TABLESPACE_TITLE}
+            autoComplete="off"
+          />
+        </div>
+        <div className={styles.option}>
+          <label htmlFor="ts-index">인덱스 테이블스페이스</label>
+          <input
+            id="ts-index"
+            value={value.indexTablespace}
+            onChange={(e) => set('indexTablespace', e.target.value)}
+            placeholder="계정 기본값"
+            pattern={TABLESPACE_PATTERN}
+            title={TABLESPACE_TITLE}
+            autoComplete="off"
+          />
+        </div>
+        <button type="submit">{applying ? '적용 중...' : '적용'}</button>
+      </fieldset>
+      <p className={apply.status === 'error' ? 'error-text' : 'muted'} role={apply.status === 'error' ? 'alert' : undefined}>
+        {apply.status === 'error'
+          ? apply.message
+          : apply.status === 'applied'
+            ? '스크립트에 적용되었습니다.'
+            : '새로 만드는 테이블과 인덱스(PK/UNIQUE 포함)에만 TABLESPACE 절을 붙입니다. 비워 두면 생략합니다.'}
+      </p>
+    </form>
+  )
+}
+
+// 백엔드 config.Tablespaces.Validate 와 같은 규칙 (따옴표 없는 Oracle 식별자)
+const TABLESPACE_PATTERN = '[A-Za-z][A-Za-z0-9_$#]{0,127}'
+const TABLESPACE_TITLE = '영문자로 시작하고 영문자, 숫자, _, $, # 만 사용할 수 있습니다'

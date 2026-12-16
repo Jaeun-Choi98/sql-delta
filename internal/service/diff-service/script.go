@@ -6,19 +6,28 @@ import (
 	"time"
 
 	"sqldelta/internal/config"
+	"sqldelta/internal/db/entity"
 )
 
 type scriptMeta struct {
 	Source, Target string // 접속 요약
 	DropMode       string
+	Tablespaces    config.Tablespaces // oracle 만 사용
 	GeneratedAt    time.Time
 }
 
 // 비교 결과를 실행 가능한 스크립트 텍스트로 만든다. 스크립트 헤더에 넣은 주의 사항도 함께 돌려준다.
 func Render(r *Result, meta scriptMeta) (string, []string) {
-	d := newDialect(r.Source.DBType)
+	ts := meta.Tablespaces
+	if r.Source.DBType != entity.Oracle {
+		ts = config.Tablespaces{}
+	}
+	d := newDialect(r.Source.DBType, ts)
 	sections, warnings := buildSections(r, d)
 	warnings = append(append(append([]string{}, r.Source.Warnings...), r.Target.Warnings...), warnings...)
+	if r.Source.DBType != entity.Oracle && !meta.Tablespaces.Empty() {
+		warnings = append(warnings, "TABLESPACE 지정은 Oracle 에서만 사용합니다 (무시함)")
+	}
 
 	var b strings.Builder
 	line := strings.Repeat("=", 72)
@@ -31,6 +40,9 @@ func Render(r *Result, meta scriptMeta) (string, []string) {
 		b.WriteString("-- 삭제 처리 : 타겟에만 있는 객체의 DROP 문은 주석으로 출력됩니다. 검토 후 주석을 해제해 실행하십시오.\n")
 	} else {
 		b.WriteString("-- 삭제 처리 : 타겟에만 있는 객체의 DROP 문이 실행문으로 포함되어 있습니다.\n")
+	}
+	if !ts.Empty() {
+		fmt.Fprintf(&b, "-- 테이블스페이스: 테이블 %s / 인덱스 %s (새로 만드는 객체에만 적용)\n", orDefault(ts.Table), orDefault(ts.Index))
 	}
 	b.WriteString("-- 요약\n")
 	for _, s := range Summary(r) {
@@ -69,6 +81,13 @@ func Render(r *Result, meta scriptMeta) (string, []string) {
 		}
 	}
 	return b.String(), warnings
+}
+
+func orDefault(ts string) string {
+	if ts == "" {
+		return "(계정 기본값)"
+	}
+	return ts
 }
 
 func commentOut(s string) string {

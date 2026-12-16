@@ -27,10 +27,29 @@ type ConnectionTestRequest struct {
 	Database DatabaseRequest `json:"database"`
 }
 
+type TablespaceRequest struct {
+	TableTablespace string `json:"tableTablespace"` // oracle: 비우면 계정 기본값
+	IndexTablespace string `json:"indexTablespace"`
+}
+
 type CompareRequest struct {
 	Source   DatabaseRequest `json:"source"`
 	Target   DatabaseRequest `json:"target"`
 	DropMode string          `json:"dropMode"` // comment, execute
+	TablespaceRequest
+}
+
+// 비교 결과 화면에서 TABLESPACE 만 바꿔 스크립트를 다시 만든다.
+type ScriptRequest struct {
+	TablespaceRequest
+}
+
+func (r TablespaceRequest) ToConfig() (config.Tablespaces, error) {
+	ts := config.Tablespaces{Table: r.TableTablespace, Index: r.IndexTablespace}.Normalize()
+	if ts.Validate() != nil {
+		return ts, errors.New("테이블스페이스 이름은 영문자로 시작하고 영문자, 숫자, _, $, # 만 사용할 수 있습니다")
+	}
+	return ts, nil
 }
 
 // 화면에 보여줄 한국어 메시지로 검증한다.
@@ -64,7 +83,7 @@ func (r DatabaseRequest) ToConfig(label string) (config.DatabaseConfig, error) {
 	return cfg, nil
 }
 
-func (r CompareRequest) ToConfig() (source, target config.DatabaseConfig, dropMode string, err error) {
+func (r CompareRequest) ToConfig() (source, target config.DatabaseConfig, dropMode string, ts config.Tablespaces, err error) {
 	if source, err = r.Source.ToConfig("기준(SOURCE)"); err != nil {
 		return
 	}
@@ -81,6 +100,8 @@ func (r CompareRequest) ToConfig() (source, target config.DatabaseConfig, dropMo
 	}
 	if config.ValidateDropMode(dropMode) != nil {
 		err = errors.New("삭제 처리 방식이 올바르지 않습니다")
+		return
 	}
+	ts, err = r.TablespaceRequest.ToConfig()
 	return
 }

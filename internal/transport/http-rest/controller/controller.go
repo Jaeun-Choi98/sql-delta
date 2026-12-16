@@ -47,6 +47,7 @@ func (c *Controller) RoutePath() {
 	auth.GET("/auth/me", c.HandleMe)
 	auth.POST("/connection/test", c.HandleConnectionTest)
 	auth.POST("/compare", c.HandleCompare)
+	auth.POST("/compare/:id/script", c.HandleRenderScript)
 
 	// 웹 화면 (web/ 빌드 결과물)
 	c.Router.Use(middleware.SpaHandlerRoot("build"))
@@ -122,14 +123,14 @@ func (c *Controller) HandleCompare(ctx *gin.Context) {
 		ctx.Error(httperr.BADREQUEST.Add(err, response.INVAILD_DATA.Add("요청 형식이 올바르지 않습니다")))
 		return
 	}
-	source, target, dropMode, err := req.ToConfig()
+	source, target, dropMode, ts, err := req.ToConfig()
 	if err != nil {
 		ctx.Error(httperr.BADREQUEST.Add(err, response.INVAILD_DATA.Add(err.Error())))
 		return
 	}
 
 	logger.Infof("[REST] compare requested by %s: %s -> %s", ctx.GetString("name"), source.Describe(), target.Describe())
-	out, err := c.ApiService.Compare(ctx.Request.Context(), source, target, dropMode)
+	id, out, err := c.ApiService.Compare(ctx.Request.Context(), source, target, dropMode, ts)
 	if err != nil {
 		if errors.Is(err, context.Canceled) {
 			return // 브라우저가 요청을 취소함
@@ -137,5 +138,29 @@ func (c *Controller) HandleCompare(ctx *gin.Context) {
 		ctx.Error(httperr.INNER_ERROR.Add(err, response.FAIL.Add("비교에 실패했습니다: "+err.Error())))
 		return
 	}
-	ctx.JSON(http.StatusOK, response.SUCCESS.Add(response.NewCompareResponse(out)))
+	ctx.JSON(http.StatusOK, response.SUCCESS.Add(response.NewCompareResponse(id, out)))
+}
+
+func (c *Controller) HandleRenderScript(ctx *gin.Context) {
+	var req request.ScriptRequest
+	if err := ctx.ShouldBindJSON(&req); err != nil {
+		ctx.Error(httperr.BADREQUEST.Add(err, response.INVAILD_DATA.Add("요청 형식이 올바르지 않습니다")))
+		return
+	}
+	ts, err := req.ToConfig()
+	if err != nil {
+		ctx.Error(httperr.BADREQUEST.Add(err, response.INVAILD_DATA.Add(err.Error())))
+		return
+	}
+
+	out, err := c.ApiService.RenderScript(ctx.Param("id"), ts)
+	if err != nil {
+		if errors.Is(err, service.ErrCompareNotFound) {
+			ctx.Error(httperr.NOT_FOUND.Add(err, response.COMPARE_EXPIRED.Add("비교 결과가 만료되었습니다. 다시 비교하십시오")))
+			return
+		}
+		ctx.Error(httperr.INNER_ERROR.Add(err, response.FAIL.Add("스크립트 생성에 실패했습니다: "+err.Error())))
+		return
+	}
+	ctx.JSON(http.StatusOK, response.SUCCESS.Add(response.NewScriptResponse(out)))
 }

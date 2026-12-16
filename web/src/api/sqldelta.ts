@@ -26,12 +26,26 @@ export interface Change {
   detail?: string
 }
 
+// 백엔드 request.TablespaceRequest. 비우면 TABLESPACE 절을 생략한다 (oracle 만 사용)
+export interface Tablespaces {
+  tableTablespace: string
+  indexTablespace: string
+}
+
 // 백엔드 response.CompareResponse
 export interface CompareResult {
+  id: string // 스크립트 재생성에 사용
+  dbType: DbType
   generatedAt: string
   fileName: string
   script: string
   changes: Change[]
+  warnings: string[]
+}
+
+// 백엔드 response.ScriptResponse
+export interface ScriptResult {
+  script: string
   warnings: string[]
 }
 
@@ -59,7 +73,17 @@ export function compare(
   source: DatabaseInput,
   target: DatabaseInput,
   dropMode: DropMode,
+  tablespaces: Tablespaces,
   signal: AbortSignal,
 ): Promise<CompareResult> {
-  return request<CompareResult>('/api/compare', { method: 'POST', body: { source, target, dropMode }, signal })
+  return request<CompareResult>('/api/compare', {
+    method: 'POST',
+    body: { source, target, dropMode, ...tablespaces },
+    signal,
+  })
+}
+
+// DB 를 다시 읽지 않고 TABLESPACE 만 바꿔 스크립트를 다시 만든다. 결과는 서버에 1시간 보관된다.
+export function renderScript(id: string, tablespaces: Tablespaces): Promise<ScriptResult> {
+  return request<ScriptResult>(`/api/compare/${encodeURIComponent(id)}/script`, { method: 'POST', body: tablespaces })
 }

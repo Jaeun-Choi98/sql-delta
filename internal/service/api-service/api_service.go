@@ -4,19 +4,39 @@ import (
 	"context"
 
 	"sqldelta/internal/config"
+	"sqldelta/internal/infra/cache"
+	"sqldelta/internal/service"
 	diffservice "sqldelta/internal/service/diff-service"
 )
 
-type APIService struct{}
+type APIService struct {
+	cache *cache.Cache
+}
 
-func NewAPIService() *APIService {
-	return &APIService{}
+func NewAPIService(c *cache.Cache) *APIService {
+	return &APIService{cache: c}
 }
 
 func (s *APIService) TestConnection(_ context.Context, db config.DatabaseConfig) error {
 	return diffservice.TestConnection(db)
 }
 
-func (s *APIService) Compare(ctx context.Context, source, target config.DatabaseConfig, dropMode string) (*diffservice.Output, error) {
-	return diffservice.Generate(ctx, source, target, dropMode)
+func (s *APIService) Compare(ctx context.Context, source, target config.DatabaseConfig, dropMode string, ts config.Tablespaces) (string, *diffservice.Output, error) {
+	out, err := diffservice.Generate(ctx, source, target, dropMode, ts)
+	if err != nil {
+		return "", nil, err
+	}
+	id, err := s.cache.PutCompare(out)
+	if err != nil {
+		return "", nil, err
+	}
+	return id, out, nil
+}
+
+func (s *APIService) RenderScript(id string, ts config.Tablespaces) (*diffservice.Output, error) {
+	out := s.cache.GetCompare(id)
+	if out == nil {
+		return nil, service.ErrCompareNotFound
+	}
+	return out.WithTablespaces(ts), nil
 }

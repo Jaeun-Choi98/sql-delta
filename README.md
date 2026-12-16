@@ -79,6 +79,9 @@ cd cmd/server
 DB 비밀번호는 서버와 브라우저 어디에도 저장하지 않습니다 (호스트, 계정 등은 브라우저에 기억).
 `[DEPLOY_STAGE] MODE = 1`이면 비정상 종료 시 자동으로 재시작합니다.
 
+Oracle 비교 결과 화면에서는 테이블/인덱스 테이블스페이스를 입력하고 "적용"을 누르면 스크립트만 다시 만듭니다 (DB를 다시 읽지 않음).
+비교 결과는 서버 메모리에 1시간 보관되며, 서버를 재시작하면 다시 비교해야 합니다.
+
 ## 실행: CLI
 
 1. `example.env.ini`를 실행 위치에 `env.ini`로 복사하고 `[SOURCE]`, `[TARGET]` 접속 정보를 채웁니다.
@@ -106,6 +109,16 @@ DB 비밀번호는 서버와 브라우저 어디에도 저장하지 않습니다
 
 타겟에만 있는 객체의 DROP 문은 기본적으로 주석으로 출력됩니다. 검토한 뒤 주석을 해제해서 실행하십시오.
 실행문으로 받으려면 `[OUTPUT] DROP_MODE = execute`로 설정합니다.
+
+### Oracle 테이블스페이스
+
+`[OUTPUT] TABLE_TABLESPACE`, `INDEX_TABLESPACE`를 지정하면 **새로 만드는 객체에만** `TABLESPACE` 절을 붙입니다.
+비워 두면 생략되어 타겟 계정의 기본 테이블스페이스에 만들어집니다. 기존 객체를 옮기는 `MOVE`/`REBUILD`는 생성하지 않습니다.
+
+| 설정 | 적용 대상 |
+| --- | --- |
+| `TABLE_TABLESPACE` | `CREATE TABLE` (파티션 테이블 포함) |
+| `INDEX_TABLESPACE` | `CREATE INDEX`, PK/UNIQUE 제약의 `USING INDEX` |
 
 ## 의존성 변경
 
