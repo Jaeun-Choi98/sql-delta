@@ -300,7 +300,35 @@ func (m *Maria) loadPartitions(ctx context.Context, s *entity.Schema) error {
 		}
 		t.Partition.Parts = append(t.Partition.Parts, entity.PartitionItem{Name: partName, Value: desc.String})
 	}
-	return rows.Err()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	rows.Close()
+	return m.markDefaultPartitions(ctx, s)
+}
+
+// information_schema 는 LIST 의 DEFAULT 파티션 값을 "0" 등으로 보여 줘서 VALUES IN (0) 과 구분되지 않는다.
+// LIST 파티션 테이블만 SHOW CREATE TABLE 에서 DEFAULT 파티션 이름을 찾아 값을 "DEFAULT" 로 바꾼다.
+func (m *Maria) markDefaultPartitions(ctx context.Context, s *entity.Schema) error {
+	for _, t := range s.Tables {
+		if t.Partition == nil || !strings.HasPrefix(strings.ToUpper(t.Partition.Method), "LIST") {
+			continue
+		}
+		ddl, err := m.showCreate(ctx, "TABLE", t.Name, "Create Table")
+		if err != nil {
+			return err
+		}
+		defaults := map[string]bool{}
+		for _, mt := range reDefaultPart.FindAllStringSubmatch(ddl, -1) {
+			defaults[strings.ReplaceAll(mt[1], "``", "`")] = true
+		}
+		for i, p := range t.Partition.Parts {
+			if defaults[p.Name] {
+				t.Partition.Parts[i].Value = "DEFAULT"
+			}
+		}
+	}
+	return nil
 }
 
 func (m *Maria) loadSequences(ctx context.Context, s *entity.Schema) error {
@@ -459,6 +487,8 @@ func (m *Maria) showCreate(ctx context.Context, kind, name, column string) (stri
 var (
 	reDefiner = regexp.MustCompile("(?i)\\s+DEFINER\\s*=\\s*(`[^`]*`|'[^']*'|[^\\s@]+)(\\s*@\\s*(`[^`]*`|'[^']*'|[^\\s]+))?")
 	reCreate  = regexp.MustCompile(`(?i)^\s*CREATE\s+(OR\s+REPLACE\s+)?`)
+	// SHOW CREATE TABLE 의 "PARTITION `p_etc` DEFAULT"
+	reDefaultPart = regexp.MustCompile("(?i)PARTITION\\s+`((?:[^`]|``)+)`\\s+DEFAULT\\b")
 )
 
 // DEFINER 를 제거하고(타겟에 같은 계정이 없을 수 있음) CREATE OR REPLACE 로 바꾼다.
