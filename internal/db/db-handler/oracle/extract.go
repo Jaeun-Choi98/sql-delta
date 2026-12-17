@@ -308,21 +308,24 @@ func (o *Oracle) loadConstraints(ctx context.Context, s *entity.Schema) error {
 }
 
 func (o *Oracle) loadIndexes(ctx context.Context, s *entity.Schema) error {
-	// PK/UK 제약이 사용하는 인덱스는 제약조건으로 비교하므로 제외한다
-	backing := map[string]bool{}
+	// PK/UK 제약이 사용하는 인덱스는 제약조건으로 비교하므로 인덱스 목록에서 제외한다.
+	// UNIQUE 제약이 제약 이름과 다른 이름의 인덱스를 쓰면 그 인덱스를 제약에 붙여 비교한다.
+	type backingCons struct{ table, constraint, typ string }
+	backing := map[string][]backingCons{}
 	brows, err := o.db.QueryContext(ctx, `
-		SELECT INDEX_NAME FROM ALL_CONSTRAINTS
+		SELECT INDEX_NAME, TABLE_NAME, CONSTRAINT_NAME, CONSTRAINT_TYPE FROM ALL_CONSTRAINTS
 		 WHERE OWNER = :1 AND CONSTRAINT_TYPE IN ('P', 'U') AND INDEX_NAME IS NOT NULL`, o.schema)
 	if err != nil {
 		return err
 	}
 	for brows.Next() {
 		var name string
-		if err := brows.Scan(&name); err != nil {
+		var b backingCons
+		if err := brows.Scan(&name, &b.table, &b.constraint, &b.typ); err != nil {
 			brows.Close()
 			return err
 		}
-		backing[name] = true
+		backing[name] = append(backing[name], b)
 	}
 	brows.Close()
 	if err := brows.Err(); err != nil {
@@ -382,7 +385,20 @@ func (o *Oracle) loadIndexes(ctx context.Context, s *entity.Schema) error {
 			return err
 		}
 		t := s.Tables[table]
-		if t == nil || backing[name] {
+		if t == nil {
+			continue
+		}
+		if cons, ok := backing[name]; ok {
+			for _, b := range cons {
+				if b.typ != "U" || b.constraint == name || generated == "Y" {
+					continue // 제약이 만든 기본 이름 인덱스
+				}
+				for _, con := range t.Constraints {
+					if con.Type == entity.ConUnique && con.Name == b.constraint {
+						con.Index = &entity.Index{Name: name, Unique: uniqueness == "UNIQUE", Kind: "NORMAL", Columns: columns[name]}
+					}
+				}
+			}
 			continue
 		}
 		if strings.Contains(indexType, "DOMAIN") {

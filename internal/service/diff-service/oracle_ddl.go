@@ -56,7 +56,7 @@ func (o *oracleDialect) columnDef(c *entity.Column) string {
 	return b.String()
 }
 
-func (o *oracleDialect) constraintClause(c *entity.Constraint) string {
+func (o *oracleDialect) constraintClause(table string, c *entity.Constraint) string {
 	name := ""
 	if !c.SystemNamed && c.Name != "" {
 		name = "CONSTRAINT " + o.q(c.Name) + " "
@@ -65,6 +65,9 @@ func (o *oracleDialect) constraintClause(c *entity.Constraint) string {
 	case entity.ConPrimary:
 		return name + "PRIMARY KEY (" + o.qList(c.Columns) + ")" + o.usingIndex()
 	case entity.ConUnique:
+		if c.Index != nil {
+			return name + "UNIQUE (" + o.qList(c.Columns) + ") USING INDEX (" + o.indexDDL(table, c.Index) + ")"
+		}
 		return name + "UNIQUE (" + o.qList(c.Columns) + ")" + o.usingIndex()
 	case entity.ConCheck:
 		return name + "CHECK (" + c.Check + ")"
@@ -94,11 +97,11 @@ func (o *oracleDialect) createTable(t *entity.Table) []stmt {
 		lines = append(lines, "  "+o.columnDef(c))
 	}
 	if t.PrimaryKey != nil {
-		lines = append(lines, "  "+o.constraintClause(t.PrimaryKey))
+		lines = append(lines, "  "+o.constraintClause(t.Name, t.PrimaryKey))
 	}
 	for _, c := range t.Constraints {
 		if c.Type != entity.ConForeign {
-			lines = append(lines, "  "+o.constraintClause(c))
+			lines = append(lines, "  "+o.constraintClause(t.Name, c))
 		}
 	}
 
@@ -210,7 +213,7 @@ func (o *oracleDialect) dropPrimaryKey(t *entity.Table) stmt {
 }
 
 func (o *oracleDialect) addPrimaryKey(table string, pk *entity.Constraint) stmt {
-	return stmt{sql: fmt.Sprintf("ALTER TABLE %s ADD %s", o.q(table), o.constraintClause(pk))}
+	return stmt{sql: fmt.Sprintf("ALTER TABLE %s ADD %s", o.q(table), o.constraintClause(table, pk))}
 }
 
 func (o *oracleDialect) dropColumn(table string, c *entity.Column) stmt {
@@ -293,6 +296,10 @@ func (o *oracleDialect) dropTable(t *entity.Table) stmt {
 }
 
 func (o *oracleDialect) createIndex(table string, idx *entity.Index) stmt {
+	return stmt{sql: o.indexDDL(table, idx)}
+}
+
+func (o *oracleDialect) indexDDL(table string, idx *entity.Index) string {
 	kind := ""
 	switch {
 	case idx.Kind == "BITMAP":
@@ -307,7 +314,7 @@ func (o *oracleDialect) createIndex(table string, idx *entity.Index) stmt {
 	if idx.Local {
 		s += " LOCAL"
 	}
-	return stmt{sql: s}
+	return s
 }
 
 func (o *oracleDialect) dropIndex(_ string, idx *entity.Index) stmt {
@@ -315,11 +322,15 @@ func (o *oracleDialect) dropIndex(_ string, idx *entity.Index) stmt {
 }
 
 func (o *oracleDialect) addConstraint(table string, c *entity.Constraint) stmt {
-	return stmt{sql: fmt.Sprintf("ALTER TABLE %s ADD %s", o.q(table), o.constraintClause(c))}
+	return stmt{sql: fmt.Sprintf("ALTER TABLE %s ADD %s", o.q(table), o.constraintClause(table, c))}
 }
 
 func (o *oracleDialect) dropConstraint(table string, c *entity.Constraint) stmt {
-	return stmt{sql: fmt.Sprintf("ALTER TABLE %s DROP CONSTRAINT %s", o.q(table), o.q(c.Name))}
+	sql := fmt.Sprintf("ALTER TABLE %s DROP CONSTRAINT %s", o.q(table), o.q(c.Name))
+	if c.Index != nil {
+		sql += " DROP INDEX" // 따로 이름 붙인 인덱스는 기본적으로 남으므로 함께 지운다
+	}
+	return stmt{sql: sql}
 }
 
 func (o *oracleDialect) createSequence(s *entity.Sequence) stmt {

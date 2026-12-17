@@ -188,7 +188,7 @@ func (c comparer) table(s, t *entity.Table) *TableDiff {
 		tc, ok := tcons[k]
 		if !ok {
 			d.AddConstraints = append(d.AddConstraints, sc)
-		} else if c.consSig(sc) != c.consSig(tc) {
+		} else if c.consSig(sc) != c.consSig(tc) || c.consIndex(sc) != c.consIndex(tc) {
 			d.ModConstraints = append(d.ModConstraints, tc)
 			d.AddConstraints = append(d.AddConstraints, sc)
 		}
@@ -275,6 +275,14 @@ func (c comparer) consSig(con *entity.Constraint) string {
 		strings.ToUpper(con.OnDelete),
 		strings.ToUpper(con.OnUpdate),
 	}, "|")
+}
+
+// UNIQUE 제약이 쓰는 인덱스(이름이 제약과 다를 때만). 없으면 "".
+func (c comparer) consIndex(con *entity.Constraint) string {
+	if con.Index == nil {
+		return ""
+	}
+	return c.fold(con.Index.Name) + "|" + c.indexSig(con.Index)
 }
 
 func (c comparer) indexKey(idx *entity.Index) string {

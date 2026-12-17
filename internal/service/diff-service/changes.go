@@ -156,7 +156,11 @@ func constraintDetail(c *entity.Constraint) string {
 	case entity.ConForeign:
 		return fmt.Sprintf("FOREIGN KEY (%s) → %s (%s)", strings.Join(c.Columns, ", "), c.RefTable, strings.Join(c.RefColumns, ", "))
 	}
-	return fmt.Sprintf("%s (%s)", c.Type, strings.Join(c.Columns, ", "))
+	s := fmt.Sprintf("%s (%s)", c.Type, strings.Join(c.Columns, ", "))
+	if c.Index != nil {
+		s += " / 인덱스 " + c.Index.Name
+	}
+	return s
 }
 
 func indexDetail(idx *entity.Index) string {
