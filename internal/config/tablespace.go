@@ -36,3 +36,24 @@ func (t Tablespaces) Validate() error {
 	}
 	return nil
 }
+
+var reMariaSchema = regexp.MustCompile(`^[A-Za-z0-9_$]{1,64}$`)
+
+// 스크립트 변환에 쓸 스키마(oracle)/데이터베이스(maria) 이름. oracle 은 대문자로 맞춘다. 비면 "".
+func NormalizeSchema(dbType, name string) (string, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return "", nil
+	}
+	if strings.EqualFold(dbType, "oracle") {
+		name = strings.ToUpper(name)
+		if !reTablespace.MatchString(name) {
+			return "", fmt.Errorf("schema %q is not a valid name", name)
+		}
+		return name, nil
+	}
+	if !reMariaSchema.MatchString(name) {
+		return "", fmt.Errorf("database %q is not a valid name", name)
+	}
+	return name, nil
+}

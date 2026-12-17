@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"sqldelta/internal/config"
+	transformservice "sqldelta/internal/service/transform-service"
 )
 
 type LoginRequest struct {
@@ -104,4 +105,39 @@ func (r CompareRequest) ToConfig() (source, target config.DatabaseConfig, dropMo
 	}
 	ts, err = r.TablespaceRequest.ToConfig()
 	return
+}
+
+type ExtractRequest struct {
+	Database DatabaseRequest `json:"database"`
+}
+
+type TransformRequest struct {
+	DBType string `json:"dbType"` // maria, oracle
+	Script string `json:"script"`
+	Schema string `json:"schema"` // 비우면 바꾸지 않음
+	TablespaceRequest
+}
+
+func (r TransformRequest) ToOptions() (transformservice.Options, error) {
+	opt := transformservice.Options{DBType: strings.ToLower(strings.TrimSpace(r.DBType))}
+	if opt.DBType != "maria" && opt.DBType != "oracle" {
+		return opt, errors.New("DB 종류를 선택하십시오")
+	}
+	if strings.TrimSpace(r.Script) == "" {
+		return opt, errors.New("스크립트를 입력하십시오")
+	}
+	ts, err := r.TablespaceRequest.ToConfig()
+	if err != nil {
+		return opt, err
+	}
+	if opt.DBType == "oracle" {
+		opt.Tablespaces = ts
+	}
+	if opt.Schema, err = config.NormalizeSchema(opt.DBType, r.Schema); err != nil {
+		return opt, errors.New("스키마 이름은 영문자, 숫자, _, $ 만 사용할 수 있습니다 (Oracle 은 영문자로 시작, # 허용)")
+	}
+	if opt.Tablespaces.Empty() && opt.Schema == "" {
+		return opt, errors.New("테이블스페이스나 스키마 중 하나 이상 입력하십시오")
+	}
+	return opt, nil
 }

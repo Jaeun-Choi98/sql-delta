@@ -1,0 +1,229 @@
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { errorMessage, isAbortError } from '../api/client'
+import { extract, transform, type DbType, type ExtractResult } from '../api/sqldelta'
+import DbForm from '../components/DbForm'
+import ScriptView from '../components/ScriptView'
+import TransformOptions, { EMPTY_TRANSFORM, hasTransform, type TransformValues } from '../components/TransformOptions'
+import { formatNumber } from '../utils/format'
+import { copyText, downloadText, kindLabel } from '../utils/script'
+import { DEFAULT_PORT, emptyDatabase, loadValue, saveValue, type SavedDatabase } from '../utils/storage'
+import styles from './ExtractPage.module.css'
+
+interface Saved {
+  type: DbType
+  database: SavedDatabase
+  options: TransformValues
+}
+
+const KEY = 'sqldelta.extract'
+
+function load(): Saved {
+  const v = loadValue<Saved>(KEY, { type: 'maria', database: emptyDatabase('maria'), options: EMPTY_TRANSFORM })
+  const type: DbType = v.type === 'oracle' ? 'oracle' : 'maria'
+  return { type, database: { ...emptyDatabase(type), ...v.database }, options: { ...EMPTY_TRANSFORM, ...v.options } }
+}
+
+type RunState =
+  | { status: 'idle' }
+  | { status: 'loading' }
+  | { status: 'error'; message: string }
+  | { status: 'done'; result: ExtractResult }
+
+export default function ExtractPage() {
+  const [saved, setSaved] = useState<Saved>(load)
+  const [password, setPassword] = useState('')
+  const [run, setRun] = useState<RunState>({ status: 'idle' })
+  const abortRef = useRef<AbortController | null>(null)
+
+  useEffect(() => saveValue(KEY, saved), [saved])
+  useEffect(() => () => abortRef.current?.abort(), [])
+
+  const changeType = (type: DbType) => {
+    const other = type === 'maria' ? DEFAULT_PORT.oracle : DEFAULT_PORT.maria
+    setSaved((s) => ({
+      ...s,
+      type,
+      database: { ...s.database, port: s.database.port === other || !s.database.port ? DEFAULT_PORT[type] : s.database.port },
+    }))
+  }
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    const controller = new AbortController()
+    abortRef.current = controller
+    setRun({ status: 'loading' })
+    try {
+      const result = await extract({ ...saved.database, type: saved.type, password }, controller.signal)
+      setRun({ status: 'done', result })
+    } catch (err) {
+      setRun(isAbortError(err) ? { status: 'idle' } : { status: 'error', message: errorMessage(err) })
+    } finally {
+      abortRef.current = null
+    }
+  }
+
+  const loading = run.status === 'loading'
+
+  return (
+    <main className={styles.page}>
+      <form onSubmit={submit} className={styles.form}>
+        <div className={styles.option}>
+          <label htmlFor="extract-db-type" className="required">DB 종류</label>
+          <select id="extract-db-type" value={saved.type} disabled={loading} onChange={(e) => changeType(e.target.value as DbType)}>
+            <option value="maria">MariaDB</option>
+            <option value="oracle">Oracle</option>
+          </select>
+        </div>
+
+        <div className={styles.db}>
+          <DbForm
+            idPrefix="extract"
+            title="추출 대상"
+            description="이 스키마의 객체를 DDL 로 만듭니다"
+            type={saved.type}
+            value={saved.database}
+            password={password}
+            disabled={loading}
+            onChange={(database) => setSaved((s) => ({ ...s, database }))}
+            onPasswordChange={setPassword}
+          />
+        </div>
+
+        <div className={styles.actions}>
+          <button type="submit" className="primary" disabled={loading}>
+            {loading ? '추출 중...' : '추출'}
+          </button>
+          {loading && (
+            <button type="button" onClick={() => abortRef.current?.abort()}>
+              취소
+            </button>
+          )}
+          <span className="muted">스키마와 테이블스페이스를 붙이지 않은 이름으로 추출합니다. 비밀번호는 저장하지 않습니다.</span>
+        </div>
+      </form>
+
+      <section className={styles.result} aria-live="polite">
+        {run.status === 'idle' && <p className="muted">접속 정보를 입력하고 추출을 실행하십시오.</p>}
+        {run.status === 'loading' && <p className="muted">스키마를 읽는 중입니다. 스키마 크기에 따라 시간이 걸릴 수 있습니다.</p>}
+        {run.status === 'error' && (
+          <p className="error-text" role="alert">
+            {run.message}
+          </p>
+        )}
+        {run.status === 'done' && (
+          <ExtractResultView
+            result={run.result}
+            options={saved.options}
+            onOptionsChange={(options) => setSaved((s) => ({ ...s, options }))}
+          />
+        )}
+      </section>
+    </main>
+  )
+}
+
+type ApplyState =
+  | { status: 'idle' }
+  | { status: 'applying' }
+  | { status: 'applied'; script: string; changed: number; warnings: string[] }
+  | { status: 'error'; message: string }
+
+interface ResultProps {
+  result: ExtractResult
+  options: TransformValues
+  onOptionsChange: (value: TransformValues) => void
+}
+
+function ExtractResultView({ result, options, onOptionsChange }: ResultProps) {
+  const [apply, setApply] = useState<ApplyState>({ status: 'idle' })
+  const [notice, setNotice] = useState('')
+
+  // 새 추출 결과가 오면 적용 상태를 초기화한다
+  useEffect(() => {
+    setApply({ status: 'idle' })
+    setNotice('')
+  }, [result])
+
+  const script = apply.status === 'applied' ? apply.script : result.script
+  const warnings = apply.status === 'applied' ? [...result.warnings, ...apply.warnings] : result.warnings
+  const type = result.dbType
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    if (!hasTransform(type, options)) {
+      setApply({ status: 'idle' }) // 원래 스크립트로
+      return
+    }
+    setApply({ status: 'applying' })
+    try {
+      // 항상 원래 추출 결과에서 다시 변환한다
+      const r = await transform({ dbType: type, script: result.script, ...options })
+      setApply({ status: 'applied', script: r.script, changed: r.changed, warnings: r.warnings })
+    } catch (err) {
+      setApply({ status: 'error', message: errorMessage(err) })
+    }
+  }
+
+  const copy = async () => setNotice((await copyText(script)) ? '복사되었습니다' : '복사하지 못했습니다. 다운로드를 이용하십시오')
+
+  if (result.objects.length === 0) {
+    return (
+      <div className={styles.done}>
+        <h2 className={styles.heading}>추출 결과</h2>
+        <p>추출할 객체가 없습니다.</p>
+      </div>
+    )
+  }
+
+  return (
+    <div className={styles.done}>
+      <div className={styles.summary}>
+        <h2 className={styles.heading}>추출 결과</h2>
+        <span className="muted">{result.generatedAt}</span>
+        <span>{result.objects.map((o) => `${kindLabel(o.kind)} ${formatNumber(o.count)}`).join(' · ')}</span>
+        <span className={styles.spacer} />
+        {notice && <span className="muted">{notice}</span>}
+        <button type="button" onClick={copy}>복사</button>
+        <button type="button" onClick={() => downloadText(result.fileName, script)}>다운로드</button>
+      </div>
+
+      {warnings.length > 0 && (
+        <div className={styles.warnings}>
+          <strong>주의</strong>
+          <ul>
+            {warnings.map((w, i) => (
+              <li key={i}>{w}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      <form onSubmit={submit} className={styles.apply}>
+        <div className={styles.applyRow}>
+          <TransformOptions
+            idPrefix="extract-opt"
+            type={type}
+            value={options}
+            disabled={apply.status === 'applying'}
+            onChange={(v) => {
+              onOptionsChange(v)
+              if (apply.status === 'error') setApply({ status: 'idle' })
+            }}
+          />
+          <button type="submit" disabled={apply.status === 'applying'}>
+            {apply.status === 'applying' ? '적용 중...' : '적용'}
+          </button>
+        </div>
+        <p className={apply.status === 'error' ? 'error-text' : 'muted'} role={apply.status === 'error' ? 'alert' : undefined}>
+          {apply.status === 'error'
+            ? apply.message
+            : apply.status === 'applied'
+              ? `적용되었습니다. 문장 ${formatNumber(apply.changed)}개를 바꿨습니다.`
+              : '입력한 값을 넣어 스크립트를 다시 만듭니다. 모두 비우고 적용하면 원래 추출 결과로 돌아갑니다.'}
+        </p>
+      </form>
+
+      <ScriptView script={script} />
+    </div>
+  )
+}

@@ -48,6 +48,8 @@ func (c *Controller) RoutePath() {
 	auth.POST("/connection/test", c.HandleConnectionTest)
 	auth.POST("/compare", c.HandleCompare)
 	auth.POST("/compare/:id/script", c.HandleRenderScript)
+	auth.POST("/extract", c.HandleExtract)
+	auth.POST("/transform", c.HandleTransform)
 
 	// 웹 화면 (web/ 빌드 결과물)
 	c.Router.Use(middleware.SpaHandlerRoot("build"))
@@ -163,4 +165,58 @@ func (c *Controller) HandleRenderScript(ctx *gin.Context) {
 		return
 	}
 	ctx.JSON(http.StatusOK, response.SUCCESS.Add(response.NewScriptResponse(out)))
+}
+
+func (c *Controller) HandleExtract(ctx *gin.Context) {
+	var req request.ExtractRequest
+	if err := ctx.ShouldBindJSON(&req); err != nil {
+		ctx.Error(httperr.BADREQUEST.Add(err, response.INVAILD_DATA.Add("요청 형식이 올바르지 않습니다")))
+		return
+	}
+	db, err := req.Database.ToConfig("추출 대상")
+	if err != nil {
+		ctx.Error(httperr.BADREQUEST.Add(err, response.INVAILD_DATA.Add(err.Error())))
+		return
+	}
+
+	logger.Infof("[REST] extract requested by %s: %s", ctx.GetString("name"), db.Describe())
+	out, err := c.ApiService.Extract(ctx.Request.Context(), db)
+	if err != nil {
+		if errors.Is(err, context.Canceled) {
+			return
+		}
+		ctx.Error(httperr.INNER_ERROR.Add(err, response.FAIL.Add("추출에 실패했습니다: "+err.Error())))
+		return
+	}
+	ctx.JSON(http.StatusOK, response.SUCCESS.Add(response.NewExtractResponse(out)))
+}
+
+// 변환할 스크립트의 최대 크기
+const maxTransformBytes = 32 << 20
+
+func (c *Controller) HandleTransform(ctx *gin.Context) {
+	ctx.Request.Body = http.MaxBytesReader(ctx.Writer, ctx.Request.Body, maxTransformBytes)
+	var req request.TransformRequest
+	if err := ctx.ShouldBindJSON(&req); err != nil {
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			ctx.Error(httperr.BADREQUEST.Add(err, response.INVAILD_DATA.Add("스크립트가 너무 큽니다 (최대 32MB)")))
+			return
+		}
+		ctx.Error(httperr.BADREQUEST.Add(err, response.INVAILD_DATA.Add("요청 형식이 올바르지 않습니다")))
+		return
+	}
+	opt, err := req.ToOptions()
+	if err != nil {
+		ctx.Error(httperr.BADREQUEST.Add(err, response.INVAILD_DATA.Add(err.Error())))
+		return
+	}
+
+	res, err := c.ApiService.Transform(req.Script, opt)
+	if err != nil {
+		ctx.Error(httperr.INNER_ERROR.Add(err, response.FAIL.Add("변환에 실패했습니다: "+err.Error())))
+		return
+	}
+	logger.Infof("[REST] transform by %s: type=%s statements=%d changed=%d", ctx.GetString("name"), opt.DBType, res.Statements, res.Changed)
+	ctx.JSON(http.StatusOK, response.SUCCESS.Add(response.NewTransformResponse(res)))
 }

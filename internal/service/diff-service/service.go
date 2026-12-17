@@ -53,6 +53,25 @@ func Generate(ctx context.Context, source, target config.DatabaseConfig, dropMod
 	return out, nil
 }
 
+// 한 스키마의 객체를 생성 순서대로 DDL 로 만든다 (빈 스키마와 비교한 결과).
+// 스키마 접두어와 TABLESPACE 는 붙이지 않는다.
+func Extract(ctx context.Context, db config.DatabaseConfig) (*Output, error) {
+	src, err := extract(ctx, "SOURCE", db)
+	if err != nil {
+		return nil, err
+	}
+	result := Compare(src, entity.NewSchema(src.DBType, ""))
+	now := time.Now()
+	out := &Output{
+		Result:      result,
+		FileName:    fmt.Sprintf("extract_%s_%s.sql", db.SchemaName(), now.Format("20060102_150405")),
+		GeneratedAt: now,
+		meta:        scriptMeta{Source: db.Describe(), DropMode: config.DropComment, GeneratedAt: now, Extract: true},
+	}
+	out.Script, out.Warnings = Render(result, out.meta)
+	return out, nil
+}
+
 // DB 를 다시 읽지 않고 같은 비교 결과로 TABLESPACE 만 바꿔 스크립트를 다시 만든다.
 func (o *Output) WithTablespaces(ts config.Tablespaces) *Output {
 	n := *o

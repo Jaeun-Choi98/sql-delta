@@ -2,13 +2,35 @@ import { useCallback, useEffect, useState } from 'react'
 import { ApiError, errorMessage, setUnauthorizedHandler } from './api/client'
 import { logout, me, type User } from './api/sqldelta'
 import ComparePage from './pages/ComparePage'
+import ExtractPage from './pages/ExtractPage'
 import LoginPage from './pages/LoginPage'
+import TransformPage from './pages/TransformPage'
 import styles from './App.module.css'
+
+// 화면 (주소의 #compare, #extract, #transform)
+const PAGES = [
+  { id: 'compare', label: '비교' },
+  { id: 'extract', label: '추출' },
+  { id: 'transform', label: '스크립트 변환' },
+] as const
+type PageId = (typeof PAGES)[number]['id']
+
+function pageFromHash(): PageId {
+  const id = window.location.hash.replace(/^#\/?/, '')
+  return PAGES.find((p) => p.id === id)?.id ?? 'compare'
+}
 
 type AuthState = { status: 'loading' } | { status: 'error'; message: string } | { status: 'guest' } | { status: 'user'; user: User }
 
 export default function App() {
   const [auth, setAuth] = useState<AuthState>({ status: 'loading' })
+  const [page, setPage] = useState<PageId>(pageFromHash)
+
+  useEffect(() => {
+    const onHash = () => setPage(pageFromHash())
+    window.addEventListener('hashchange', onHash)
+    return () => window.removeEventListener('hashchange', onHash)
+  }, [])
 
   const check = useCallback(async () => {
     setAuth({ status: 'loading' })
@@ -55,12 +77,27 @@ export default function App() {
     <>
       <header className={styles.header}>
         <span className={styles.brand}>sqldelta</span>
-        <span className="muted">스키마 비교 · 동기화 스크립트 생성</span>
+        <nav className={styles.nav} aria-label="메뉴">
+          {PAGES.map((p) => (
+            <a key={p.id} href={`#${p.id}`} aria-current={page === p.id ? 'page' : undefined}>
+              {p.label}
+            </a>
+          ))}
+        </nav>
         <span className={styles.spacer} />
         <span className="muted">{auth.user.name}</span>
         <button type="button" onClick={doLogout}>로그아웃</button>
       </header>
-      <ComparePage />
+      {/* 화면을 옮겨도 입력과 결과가 남도록 숨기기만 한다 */}
+      <div hidden={page !== 'compare'}>
+        <ComparePage />
+      </div>
+      <div hidden={page !== 'extract'}>
+        <ExtractPage />
+      </div>
+      <div hidden={page !== 'transform'}>
+        <TransformPage />
+      </div>
     </>
   )
 }

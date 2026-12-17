@@ -87,3 +87,42 @@ export function compare(
 export function renderScript(id: string, tablespaces: Tablespaces): Promise<ScriptResult> {
   return request<ScriptResult>(`/api/compare/${encodeURIComponent(id)}/script`, { method: 'POST', body: tablespaces })
 }
+
+// 백엔드 diffservice.KindCount
+export interface KindCount {
+  kind: string
+  count: number
+}
+
+// 백엔드 response.ExtractResponse
+export interface ExtractResult {
+  dbType: DbType
+  generatedAt: string
+  fileName: string
+  script: string
+  objects: KindCount[]
+  warnings: string[]
+}
+
+// 백엔드 request.TransformRequest
+export interface TransformInput extends Tablespaces {
+  dbType: DbType
+  script: string
+  schema: string // 비우면 바꾸지 않음
+}
+
+// 백엔드 response.TransformResponse
+export interface TransformResult {
+  script: string
+  statements: number
+  changed: number
+  warnings: string[]
+}
+
+export function extract(database: DatabaseInput, signal: AbortSignal): Promise<ExtractResult> {
+  return request<ExtractResult>('/api/extract', { method: 'POST', body: { database }, signal })
+}
+
+export function transform(input: TransformInput): Promise<TransformResult> {
+  return request<TransformResult>('/api/transform', { method: 'POST', body: input })
+}

@@ -14,6 +14,7 @@ type scriptMeta struct {
 	DropMode       string
 	Tablespaces    config.Tablespaces // oracle 만 사용
 	GeneratedAt    time.Time
+	Extract        bool // 스키마 DDL 추출 (빈 스키마와 비교한 결과)
 }
 
 // 비교 결과를 실행 가능한 스크립트 텍스트로 만든다. 스크립트 헤더에 넣은 주의 사항도 함께 돌려준다.
@@ -32,11 +33,20 @@ func Render(r *Result, meta scriptMeta) (string, []string) {
 	var b strings.Builder
 	line := strings.Repeat("=", 72)
 	fmt.Fprintf(&b, "-- %s\n", line)
-	b.WriteString("-- sqldelta 스키마 동기화 스크립트\n")
-	fmt.Fprintf(&b, "-- 생성 시각 : %s\n", meta.GeneratedAt.Format("2006-01-02 15:04:05"))
-	fmt.Fprintf(&b, "-- 기준(SOURCE): %s\n", meta.Source)
-	fmt.Fprintf(&b, "-- 대상(TARGET): %s  ← 이 DB 에서 실행\n", meta.Target)
-	if meta.DropMode == config.DropComment {
+	if meta.Extract {
+		b.WriteString("-- sqldelta 스키마 DDL 추출\n")
+		fmt.Fprintf(&b, "-- 생성 시각 : %s\n", meta.GeneratedAt.Format("2006-01-02 15:04:05"))
+		fmt.Fprintf(&b, "-- 추출 대상 : %s\n", meta.Source)
+		b.WriteString("-- 객체 이름에 스키마와 테이블스페이스를 붙이지 않았습니다. 실행하는 계정(데이터베이스)에 만들어집니다.\n")
+	} else {
+		b.WriteString("-- sqldelta 스키마 동기화 스크립트\n")
+		fmt.Fprintf(&b, "-- 생성 시각 : %s\n", meta.GeneratedAt.Format("2006-01-02 15:04:05"))
+		fmt.Fprintf(&b, "-- 기준(SOURCE): %s\n", meta.Source)
+		fmt.Fprintf(&b, "-- 대상(TARGET): %s  ← 이 DB 에서 실행\n", meta.Target)
+	}
+	if meta.Extract {
+		// 삭제 대상 없음
+	} else if meta.DropMode == config.DropComment {
 		b.WriteString("-- 삭제 처리 : 타겟에만 있는 객체의 DROP 문은 주석으로 출력됩니다. 검토 후 주석을 해제해 실행하십시오.\n")
 	} else {
 		b.WriteString("-- 삭제 처리 : 타겟에만 있는 객체의 DROP 문이 실행문으로 포함되어 있습니다.\n")
@@ -45,7 +55,14 @@ func Render(r *Result, meta scriptMeta) (string, []string) {
 		fmt.Fprintf(&b, "-- 테이블스페이스: 테이블 %s / 인덱스 %s (새로 만드는 객체에만 적용)\n", orDefault(ts.Table), orDefault(ts.Index))
 	}
 	b.WriteString("-- 요약\n")
-	for _, s := range Summary(r) {
+	summary := Summary(r)
+	if meta.Extract {
+		summary = nil
+		for _, c := range ObjectCounts(r) {
+			summary = append(summary, fmt.Sprintf("%-14s %d", c.Kind, c.Count))
+		}
+	}
+	for _, s := range summary {
 		fmt.Fprintf(&b, "--   %s\n", s)
 	}
 	if len(warnings) > 0 {
@@ -99,6 +116,40 @@ func commentOut(s string) string {
 }
 
 // 객체 종류별 생성/변경/삭제 건수
+type KindCount struct {
+	Kind  string `json:"kind"`
+	Count int    `json:"count"`
+}
+
+// 새로 만드는 객체 수 (추출 요약). 0 인 종류는 뺀다.
+func ObjectCounts(r *Result) []KindCount {
+	indexes := 0
+	for _, t := range r.NewTables {
+		indexes += len(t.Indexes)
+	}
+	out := []KindCount{{"TABLE", len(r.NewTables)}, {"INDEX", indexes}, {"SEQUENCE", len(r.NewSequences)}}
+	kinds := []string{"VIEW", "FUNCTION", "PROCEDURE", "TRIGGER", "EVENT"}
+	if r.Source.DBType == entity.Oracle {
+		kinds = []string{"VIEW", "FUNCTION", "PROCEDURE", "PACKAGE", "PACKAGE BODY", "TRIGGER", "JOB"}
+	}
+	for _, k := range kinds {
+		n := 0
+		for _, c := range r.NewCodes {
+			if string(c.Kind) == k {
+				n++
+			}
+		}
+		out = append(out, KindCount{k, n})
+	}
+	var nonZero []KindCount
+	for _, c := range out {
+		if c.Count > 0 {
+			nonZero = append(nonZero, c)
+		}
+	}
+	return nonZero
+}
+
 func Summary(r *Result) []string {
 	alterCols := 0
 	for _, t := range r.AlterTables {

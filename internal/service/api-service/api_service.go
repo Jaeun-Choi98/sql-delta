@@ -7,6 +7,7 @@ import (
 	"sqldelta/internal/infra/cache"
 	"sqldelta/internal/service"
 	diffservice "sqldelta/internal/service/diff-service"
+	transformservice "sqldelta/internal/service/transform-service"
 )
 
 type APIService struct {
@@ -39,4 +40,12 @@ func (s *APIService) RenderScript(id string, ts config.Tablespaces) (*diffservic
 		return nil, service.ErrCompareNotFound
 	}
 	return out.WithTablespaces(ts), nil
+}
+
+func (s *APIService) Extract(ctx context.Context, db config.DatabaseConfig) (*diffservice.Output, error) {
+	return diffservice.Extract(ctx, db)
+}
+
+func (s *APIService) Transform(script string, opt transformservice.Options) (*transformservice.Result, error) {
+	return transformservice.Transform(script, opt)
 }

@@ -414,3 +414,72 @@ func TestTablespaceValidate(t *testing.T) {
 		}
 	}
 }
+
+func TestOracleUniqueIndexName(t *testing.T) {
+	uk := func(idx string) *entity.Constraint {
+		c := &entity.Constraint{Name: "UK_CODE", Type: entity.ConUnique, Columns: []string{"CODE"}}
+		if idx != "" {
+			c.Index = &entity.Index{Name: idx, Unique: true, Kind: "NORMAL", Columns: []string{`"CODE"`}}
+		}
+		return c
+	}
+	table := func(con *entity.Constraint) *entity.Table {
+		return &entity.Table{Name: "T", Columns: []*entity.Column{{Name: "CODE", Type: "VARCHAR2(10 BYTE)"}}, Constraints: []*entity.Constraint{con}}
+	}
+	run := func(src, tgt *entity.Constraint) (*Result, string) {
+		s, g := entity.NewSchema(entity.Oracle, "APP"), entity.NewSchema(entity.Oracle, "APP_DEV")
+		s.Tables["T"], g.Tables["T"] = table(src), table(tgt)
+		r := Compare(s, g)
+		return r, render(r, config.DropComment)
+	}
+
+	if r, _ := run(uk("UX_CODE"), uk("UX_CODE")); !r.Empty() {
+		t.Fatalf("same index name should not differ")
+	}
+	if r, _ := run(uk(""), uk("")); !r.Empty() {
+		t.Fatalf("default index should not differ")
+	}
+
+	// 소스만 별도 이름 인덱스: 제약 삭제 후 USING INDEX (CREATE ...) 로 재생성
+	_, out := run(uk("UX_CODE"), uk(""))
+	for _, want := range []string{
+		`ALTER TABLE "T" DROP CONSTRAINT "UK_CODE";`,
+		`ALTER TABLE "T" ADD CONSTRAINT "UK_CODE" UNIQUE ("CODE") USING INDEX (CREATE UNIQUE INDEX "UX_CODE" ON "T" ("CODE"));`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q\n%s", want, out)
+		}
+	}
+
+	// 타겟만 별도 이름 인덱스: 인덱스까지 지우고 기본 인덱스로 재생성
+	r, out := run(uk(""), uk("UX_OLD"))
+	if !strings.Contains(out, `ALTER TABLE "T" DROP CONSTRAINT "UK_CODE" DROP INDEX;`) ||
+		!strings.Contains(out, `ALTER TABLE "T" ADD CONSTRAINT "UK_CODE" UNIQUE ("CODE");`) {
+		t.Errorf("target-only index:\n%s", out)
+	}
+	found := false
+	for _, ch := range Changes(r) {
+		if ch.Kind == "CONSTRAINT" && ch.Action == ActionAlter {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("change list should show constraint as altered: %+v", Changes(r))
+	}
+}
+
+func TestExtractRender(t *testing.T) {
+	src, _ := mariaSchemas()
+	r := Compare(src, entity.NewSchema(entity.Maria, ""))
+	out, _ := Render(r, scriptMeta{Source: "maria root@h/app", Extract: true, DropMode: config.DropComment, GeneratedAt: time.Date(2026, 12, 17, 9, 0, 0, 0, time.Local)})
+	for _, want := range []string{"-- sqldelta 스키마 DDL 추출", "-- 추출 대상 : maria root@h/app", "--   TABLE          3"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q\n%s", want, out)
+		}
+	}
+	for _, bad := range []string{"`app`.", "DROP ", "대상(TARGET)", "삭제 처리"} {
+		if strings.Contains(out, bad) {
+			t.Errorf("unexpected %q\n%s", bad, out)
+		}
+	}
+}

@@ -1,10 +1,12 @@
 # sqldelta
 
-두 DB 스키마를 비교해서, 타겟(TARGET)을 기준(SOURCE)과 같게 만드는 DDL 스크립트를 생성하는 도구입니다.
-같은 종류의 DB끼리만 비교합니다 (MariaDB ↔ MariaDB, Oracle ↔ Oracle).
+MariaDB/Oracle 스키마 DDL 도구입니다. 같은 종류의 DB끼리만 다룹니다 (MariaDB ↔ MariaDB, Oracle ↔ Oracle).
 
-- 웹 서버 `cmd/server`: 브라우저에서 접속 정보를 입력하고 비교 결과 확인, 스크립트 다운로드
-- CLI `cmd/sqldelta`: 설정 파일의 접속 정보로 비교하고 스크립트를 파일로 저장
+- **비교**: 타겟(TARGET)을 기준(SOURCE)과 같게 만드는 동기화 스크립트 생성
+- **추출**: 한 스키마의 객체를 생성 순서대로 DDL 로 추출 (스키마 접두어, 테이블스페이스 없는 순수 이름)
+- **스크립트 변환**: DDL 스크립트에 테이블/인덱스 테이블스페이스(Oracle)와 스키마 식별자를 넣기
+
+웹 서버 `cmd/server`(화면 상단 메뉴)와 CLI `cmd/sqldelta`(`-mode`) 양쪽에서 쓸 수 있습니다.
 
 ## 요구 사항
 
@@ -82,7 +84,7 @@ DB 비밀번호는 서버와 브라우저 어디에도 저장하지 않습니다
 Oracle 비교 결과 화면에서는 테이블/인덱스 테이블스페이스를 입력하고 "적용"을 누르면 스크립트만 다시 만듭니다 (DB를 다시 읽지 않음).
 비교 결과는 서버 메모리에 1시간 보관되며, 서버를 재시작하면 다시 비교해야 합니다.
 
-## 실행: CLI
+## 실행: CLI (비교)
 
 1. `example.env.ini`를 실행 위치에 `env.ini`로 복사하고 `[SOURCE]`, `[TARGET]` 접속 정보를 채웁니다.
 2. 실행합니다.
@@ -119,6 +121,37 @@ Oracle 비교 결과 화면에서는 테이블/인덱스 테이블스페이스�
 | --- | --- |
 | `TABLE_TABLESPACE` | `CREATE TABLE` (파티션 테이블 포함) |
 | `INDEX_TABLESPACE` | `CREATE INDEX`, PK/UNIQUE 제약의 `USING INDEX` |
+
+## 추출
+
+추출 대상은 비교 대상과 같습니다: 테이블(파티션 포함), 컬럼, 제약조건, 인덱스, 시퀀스, 뷰, 함수, 프로시저, 트리거,
+MariaDB 이벤트, Oracle 패키지/잡. 객체 이름에는 스키마와 `TABLESPACE`를 붙이지 않으며, 뷰·프로시저 본문 안의 자기 스키마 접두어도 지웁니다.
+
+- 웹: "추출" 메뉴에서 접속 정보를 입력하고 "추출". 결과 화면에서 테이블스페이스/스키마를 입력하고 "적용"하면 스크립트 변환을 거친 결과를 받을 수 있습니다.
+- CLI: `env.ini`의 `[SOURCE]`를 추출합니다. 변환 옵션을 함께 줄 수 있습니다.
+  ```sh
+  ./sqldelta -mode extract -config env.ini [-out output/app.sql] [-schema DST] [-table-ts APP_DATA] [-index-ts APP_IDX]
+  ```
+
+## 스크립트 변환
+
+붙여 넣거나 파일로 연 DDL 스크립트에서 **지원하는 문장의 머리 부분만** 바꿉니다. 해석하지 못한 문장은 그대로 둡니다.
+
+| 옵션 | 적용 위치 |
+| --- | --- |
+| 테이블 테이블스페이스 (Oracle) | `CREATE TABLE` (임시 테이블, `AS SELECT` 제외). 이미 있는 테이블 수준 `TABLESPACE`는 바꾸고, 파티션/LOB 개별 지정은 유지 |
+| 인덱스 테이블스페이스 (Oracle) | `CREATE INDEX`, PK/UNIQUE 제약의 `USING INDEX` (기존 인덱스 이름을 쓰는 `USING INDEX 이름`은 제외) |
+| 스키마 (Oracle) / 데이터베이스 (MariaDB) | `CREATE`/`ALTER`/`DROP`/`TRUNCATE`/`COMMENT ON`의 대상 이름, `INDEX ... ON 테이블`, `REFERENCES 테이블`, 트리거의 `ON 테이블`, Oracle `DBMS_SCHEDULER.CREATE_JOB/DROP_JOB`의 잡 이름 |
+
+- 뷰 쿼리와 프로시저/트리거 본문 안의 참조는 바꾸지 않습니다.
+- MariaDB는 뷰 정의 안의 이름을 실행 시점의 기본 데이터베이스에서 찾으므로, 스키마를 지정하면 스크립트 맨 앞에 ``USE `이름`;``을 넣습니다 (이미 `USE` 문이 있으면 그 이름을 바꿈).
+- 입력은 최대 32MB입니다.
+
+```sh
+./sqldelta -mode transform -type oracle -in app.sql [-out app_dst.sql] [-schema DST] [-table-ts APP_DATA] [-index-ts APP_IDX]
+```
+
+`-out`을 생략하면 `<입력 파일>.transformed.sql`로 저장합니다.
 
 ## 의존성 변경
 
