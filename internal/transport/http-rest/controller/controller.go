@@ -50,6 +50,7 @@ func (c *Controller) RoutePath() {
 	auth.POST("/compare/:id/script", c.HandleRenderScript)
 	auth.POST("/extract", c.HandleExtract)
 	auth.POST("/transform", c.HandleTransform)
+	auth.GET("/queries/:type", c.HandleQueries)
 
 	// 웹 화면 (web/ 빌드 결과물)
 	c.Router.Use(middleware.SpaHandlerRoot("build"))
@@ -219,4 +220,19 @@ func (c *Controller) HandleTransform(ctx *gin.Context) {
 	}
 	logger.Infof("[REST] transform by %s: type=%s statements=%d changed=%d", ctx.GetString("name"), opt.DBType, res.Statements, res.Changed)
 	ctx.JSON(http.StatusOK, response.SUCCESS.Add(response.NewTransformResponse(res)))
+}
+
+// 비교/추출에 쓰는 카탈로그 조회 쿼리 (쿼리 가이드 화면)
+func (c *Controller) HandleQueries(ctx *gin.Context) {
+	dbType := ctx.Param("type")
+	if dbType != "maria" && dbType != "oracle" {
+		ctx.Error(httperr.BADREQUEST.Add(nil, response.INVAILD_DATA.Add("DB 종류는 maria 또는 oracle 이어야 합니다")))
+		return
+	}
+	qs, err := c.ApiService.Queries(dbType)
+	if err != nil {
+		ctx.Error(httperr.INNER_ERROR.Add(err, response.FAIL.Add("쿼리 목록을 읽지 못했습니다: "+err.Error())))
+		return
+	}
+	ctx.JSON(http.StatusOK, response.SUCCESS.Add(qs))
 }

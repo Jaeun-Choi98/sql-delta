@@ -3,6 +3,7 @@
 MariaDB/Oracle 스키마 DDL 도구입니다. 같은 종류의 DB끼리만 다룹니다 (MariaDB ↔ MariaDB, Oracle ↔ Oracle).
 
 - **비교**: 타겟(TARGET)을 기준(SOURCE)과 같게 만드는 동기화 스크립트 생성
+- **쿼리**: 비교·추출에 쓰는 카탈로그 조회 쿼리 가이드 (`cmd/server/QUERIES.md`와 같은 내용)
 - **추출**: 한 스키마의 객체를 생성 순서대로 DDL 로 추출 (스키마 접두어, 테이블스페이스 없는 순수 이름)
 - **스크립트 변환**: DDL 스크립트에 테이블/인덱스 테이블스페이스(Oracle)와 스키마 식별자를 넣기
 
@@ -160,7 +161,12 @@ MariaDB 이벤트, Oracle 패키지/잡. 객체 이름에는 스키마와 `TABLE
 - MariaDB: `internal/db/db-handler/maria/queries/` (`information_schema`, `SHOW CREATE`)
 - Oracle: `internal/db/db-handler/oracle/queries/` (`ALL_*` 딕셔너리 뷰)
 
-각 파일 머리 주석에 용도와 바인드 값이 적혀 있습니다. 바인드 자리(MariaDB `?`, Oracle `:1`/`:2`)에 스키마 이름(Oracle 은 대문자)을
+쿼리 전체를 정리한 가이드는 `cmd/server/QUERIES.md`이고, 웹 화면 상단의 "쿼리" 메뉴에서도 볼 수 있습니다
+(스키마 이름을 입력하면 바인드 자리를 그 값으로 바꿔 보여 주고, 쿼리별로 복사할 수 있습니다).
+`QUERIES.md`는 `.sql` 파일에서 자동으로 만듭니다. `.sql`을 고친 뒤 `go generate ./internal/db/db-handler`를 실행하십시오
+(다시 만들지 않으면 `go test`가 실패합니다). 순서는 `internal/db/db-handler/queries.go`의 `queryOrder`를 따릅니다.
+
+각 파일 머리 주석의 첫 줄은 제목, 나머지 줄은 바인드 안내입니다. 바인드 자리(MariaDB `?`, Oracle `:1`/`:2`)에 스키마 이름(Oracle 은 대문자)을
 넣으면 `mariadb`/`sqlplus`에서 그대로 실행해 볼 수 있습니다. `sequence.sql`, `show_create.sql`은 식별자를 `%s` 자리에 넣는 형식입니다.
 쿼리를 고친 뒤에는 다시 빌드해야 반영됩니다.
 

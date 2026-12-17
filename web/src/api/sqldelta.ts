@@ -119,6 +119,18 @@ export interface TransformResult {
   warnings: string[]
 }
 
+// 백엔드 dbhandler.Query (카탈로그 조회 쿼리 가이드)
+export interface CatalogQuery {
+  file: string
+  title: string
+  params: string // 바인드/치환 안내 (줄바꿈 구분)
+  sql: string // 끝의 ; 포함
+}
+
+export function queries(type: DbType, signal: AbortSignal): Promise<CatalogQuery[]> {
+  return request<CatalogQuery[]>(`/api/queries/${type}`, { signal })
+}
+
 export function extract(database: DatabaseInput, signal: AbortSignal): Promise<ExtractResult> {
   return request<ExtractResult>('/api/extract', { method: 'POST', body: { database }, signal })
 }

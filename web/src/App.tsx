@@ -4,14 +4,16 @@ import { logout, me, type User } from './api/sqldelta'
 import ComparePage from './pages/ComparePage'
 import ExtractPage from './pages/ExtractPage'
 import LoginPage from './pages/LoginPage'
+import QueryPage from './pages/QueryPage'
 import TransformPage from './pages/TransformPage'
 import styles from './App.module.css'
 
-// 화면 (주소의 #compare, #extract, #transform)
+// 화면 (주소의 #compare, #extract, #transform, #queries)
 const PAGES = [
   { id: 'compare', label: '비교' },
   { id: 'extract', label: '추출' },
   { id: 'transform', label: '스크립트 변환' },
+  { id: 'queries', label: '쿼리' },
 ] as const
 type PageId = (typeof PAGES)[number]['id']
 
@@ -97,6 +99,9 @@ export default function App() {
       </div>
       <div hidden={page !== 'transform'}>
         <TransformPage />
+      </div>
+      <div hidden={page !== 'queries'}>
+        <QueryPage />
       </div>
     </>
   )

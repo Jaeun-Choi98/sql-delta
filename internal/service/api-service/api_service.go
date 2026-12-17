@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"sqldelta/internal/config"
+	dbhandler "sqldelta/internal/db/db-handler"
 	"sqldelta/internal/infra/cache"
 	"sqldelta/internal/service"
 	diffservice "sqldelta/internal/service/diff-service"
@@ -48,4 +49,8 @@ func (s *APIService) Extract(ctx context.Context, db config.DatabaseConfig) (*di
 
 func (s *APIService) Transform(script string, opt transformservice.Options) (*transformservice.Result, error) {
 	return transformservice.Transform(script, opt)
+}
+
+func (s *APIService) Queries(dbType string) ([]dbhandler.Query, error) {
+	return dbhandler.Queries(dbType)
 }

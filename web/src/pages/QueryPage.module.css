@@ -1,0 +1,92 @@
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  max-width: 1200px;
+  margin: 0 auto;
+  padding: var(--space-6);
+}
+
+.intro {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.title {
+  font-size: var(--text-xl);
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-4);
+}
+
+.option {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  width: 200px;
+}
+
+.list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+}
+
+.toc ol {
+  margin: 0;
+  padding-left: var(--space-6);
+  columns: 2;
+  column-gap: var(--space-8);
+  font-size: var(--text-sm);
+}
+
+.tocLink {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--color-text);
+  font-size: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.tocLink:hover {
+  text-decoration: underline;
+}
+
+.item {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.itemHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.itemTitle {
+  font-size: var(--text-lg);
+}
+
+.file {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+}
+
+.params {
+  margin: 0;
+  font-size: var(--text-sm);
+  white-space: pre-line;
+}
+
+.spacer {
+  flex: 1;
+}
