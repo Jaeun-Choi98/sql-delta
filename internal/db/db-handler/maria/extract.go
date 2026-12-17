@@ -43,10 +43,7 @@ func (m *Maria) table(s *entity.Schema, name string) *entity.Table {
 }
 
 func (m *Maria) loadTables(ctx context.Context, s *entity.Schema) error {
-	rows, err := m.db.QueryContext(ctx, `
-		SELECT TABLE_NAME, TABLE_TYPE, TABLE_COMMENT
-		  FROM information_schema.TABLES
-		 WHERE TABLE_SCHEMA = ? AND TABLE_TYPE IN ('BASE TABLE', 'SEQUENCE')`, m.schema)
+	rows, err := m.db.QueryContext(ctx, sqlText(qTables), m.schema)
 	if err != nil {
 		return err
 	}
@@ -68,12 +65,7 @@ func (m *Maria) loadTables(ctx context.Context, s *entity.Schema) error {
 }
 
 func (m *Maria) loadColumns(ctx context.Context, s *entity.Schema) error {
-	rows, err := m.db.QueryContext(ctx, `
-		SELECT TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_DEFAULT,
-		       EXTRA, COLUMN_COMMENT, IS_GENERATED, GENERATION_EXPRESSION
-		  FROM information_schema.COLUMNS
-		 WHERE TABLE_SCHEMA = ?
-		 ORDER BY TABLE_NAME, ORDINAL_POSITION`, m.schema)
+	rows, err := m.db.QueryContext(ctx, sqlText(qColumns), m.schema)
 	if err != nil {
 		return err
 	}
@@ -115,11 +107,7 @@ func (m *Maria) loadColumns(ctx context.Context, s *entity.Schema) error {
 }
 
 func (m *Maria) loadIndexes(ctx context.Context, s *entity.Schema) error {
-	rows, err := m.db.QueryContext(ctx, `
-		SELECT TABLE_NAME, INDEX_NAME, NON_UNIQUE, COLUMN_NAME, SUB_PART, INDEX_TYPE, COLLATION
-		  FROM information_schema.STATISTICS
-		 WHERE TABLE_SCHEMA = ?
-		 ORDER BY TABLE_NAME, INDEX_NAME, SEQ_IN_INDEX`, m.schema)
+	rows, err := m.db.QueryContext(ctx, sqlText(qIndexes), m.schema)
 	if err != nil {
 		return err
 	}
@@ -188,17 +176,7 @@ func stripIndexColumns(cols []string) []string {
 }
 
 func (m *Maria) loadForeignKeys(ctx context.Context, s *entity.Schema) error {
-	rows, err := m.db.QueryContext(ctx, `
-		SELECT k.TABLE_NAME, k.CONSTRAINT_NAME, k.COLUMN_NAME,
-		       k.REFERENCED_TABLE_SCHEMA, k.REFERENCED_TABLE_NAME, k.REFERENCED_COLUMN_NAME,
-		       r.UPDATE_RULE, r.DELETE_RULE
-		  FROM information_schema.KEY_COLUMN_USAGE k
-		  JOIN information_schema.REFERENTIAL_CONSTRAINTS r
-		    ON r.CONSTRAINT_SCHEMA = k.CONSTRAINT_SCHEMA
-		   AND r.TABLE_NAME = k.TABLE_NAME
-		   AND r.CONSTRAINT_NAME = k.CONSTRAINT_NAME
-		 WHERE k.TABLE_SCHEMA = ? AND k.REFERENCED_TABLE_NAME IS NOT NULL
-		 ORDER BY k.TABLE_NAME, k.CONSTRAINT_NAME, k.ORDINAL_POSITION`, m.schema)
+	rows, err := m.db.QueryContext(ctx, sqlText(qForeignKeys), m.schema)
 	if err != nil {
 		return err
 	}
@@ -245,11 +223,7 @@ func (m *Maria) loadForeignKeys(ctx context.Context, s *entity.Schema) error {
 }
 
 func (m *Maria) loadChecks(ctx context.Context, s *entity.Schema) error {
-	rows, err := m.db.QueryContext(ctx, `
-		SELECT TABLE_NAME, CONSTRAINT_NAME, CHECK_CLAUSE
-		  FROM information_schema.CHECK_CONSTRAINTS
-		 WHERE CONSTRAINT_SCHEMA = ?
-		 ORDER BY TABLE_NAME, CONSTRAINT_NAME`, m.schema)
+	rows, err := m.db.QueryContext(ctx, sqlText(qChecks), m.schema)
 	if err != nil {
 		return err
 	}
@@ -268,13 +242,7 @@ func (m *Maria) loadChecks(ctx context.Context, s *entity.Schema) error {
 }
 
 func (m *Maria) loadPartitions(ctx context.Context, s *entity.Schema) error {
-	rows, err := m.db.QueryContext(ctx, `
-		SELECT TABLE_NAME, PARTITION_NAME, PARTITION_METHOD, PARTITION_EXPRESSION,
-		       PARTITION_DESCRIPTION, SUBPARTITION_METHOD
-		  FROM information_schema.PARTITIONS
-		 WHERE TABLE_SCHEMA = ? AND PARTITION_NAME IS NOT NULL
-		   AND (SUBPARTITION_ORDINAL_POSITION IS NULL OR SUBPARTITION_ORDINAL_POSITION = 1)
-		 ORDER BY TABLE_NAME, PARTITION_ORDINAL_POSITION`, m.schema)
+	rows, err := m.db.QueryContext(ctx, sqlText(qPartitions), m.schema)
 	if err != nil {
 		return err
 	}
@@ -334,8 +302,7 @@ func (m *Maria) markDefaultPartitions(ctx context.Context, s *entity.Schema) err
 func (m *Maria) loadSequences(ctx context.Context, s *entity.Schema) error {
 	for _, seq := range s.Sequences {
 		var cycle int
-		q := fmt.Sprintf(`SELECT start_value, minimum_value, maximum_value, increment, cache_size, cycle_option FROM %s.%s`,
-			quote(m.schema), quote(seq.Name))
+		q := fmt.Sprintf(sqlText(qSequence), quote(m.schema), quote(seq.Name))
 		if err := m.db.QueryRowContext(ctx, q).Scan(&seq.Start, &seq.Min, &seq.Max, &seq.Increment, &seq.Cache, &cycle); err != nil {
 			return fmt.Errorf("sequence %s: %w", seq.Name, err)
 		}
@@ -345,7 +312,7 @@ func (m *Maria) loadSequences(ctx context.Context, s *entity.Schema) error {
 }
 
 func (m *Maria) loadViews(ctx context.Context, s *entity.Schema) error {
-	names, err := m.names(ctx, `SELECT TABLE_NAME FROM information_schema.VIEWS WHERE TABLE_SCHEMA = ?`)
+	names, err := m.names(ctx, sqlText(qViews))
 	if err != nil {
 		return err
 	}
@@ -360,10 +327,7 @@ func (m *Maria) loadViews(ctx context.Context, s *entity.Schema) error {
 }
 
 func (m *Maria) loadRoutines(ctx context.Context, s *entity.Schema) error {
-	rows, err := m.db.QueryContext(ctx, `
-		SELECT ROUTINE_NAME, ROUTINE_TYPE
-		  FROM information_schema.ROUTINES
-		 WHERE ROUTINE_SCHEMA = ? AND ROUTINE_TYPE IN ('PROCEDURE', 'FUNCTION')`, m.schema)
+	rows, err := m.db.QueryContext(ctx, sqlText(qRoutines), m.schema)
 	if err != nil {
 		return err
 	}
@@ -398,7 +362,7 @@ func (m *Maria) loadRoutines(ctx context.Context, s *entity.Schema) error {
 }
 
 func (m *Maria) loadTriggers(ctx context.Context, s *entity.Schema) error {
-	names, err := m.names(ctx, `SELECT TRIGGER_NAME FROM information_schema.TRIGGERS WHERE TRIGGER_SCHEMA = ?`)
+	names, err := m.names(ctx, sqlText(qTriggers))
 	if err != nil {
 		return err
 	}
@@ -413,7 +377,7 @@ func (m *Maria) loadTriggers(ctx context.Context, s *entity.Schema) error {
 }
 
 func (m *Maria) loadEvents(ctx context.Context, s *entity.Schema) error {
-	names, err := m.names(ctx, `SELECT EVENT_NAME FROM information_schema.EVENTS WHERE EVENT_SCHEMA = ?`)
+	names, err := m.names(ctx, sqlText(qEvents))
 	if err != nil {
 		return err
 	}
@@ -455,7 +419,7 @@ func (m *Maria) names(ctx context.Context, query string) ([]string, error) {
 
 // SHOW CREATE <kind> 결과에서 지정한 컬럼 값을 읽는다.
 func (m *Maria) showCreate(ctx context.Context, kind, name, column string) (string, error) {
-	rows, err := m.db.QueryContext(ctx, fmt.Sprintf("SHOW CREATE %s %s.%s", kind, quote(m.schema), quote(name)))
+	rows, err := m.db.QueryContext(ctx, fmt.Sprintf(sqlText(qShowCreate), kind, quote(m.schema), quote(name)))
 	if err != nil {
 		return "", fmt.Errorf("show create %s %s: %w", strings.ToLower(kind), name, err)
 	}

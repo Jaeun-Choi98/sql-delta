@@ -38,14 +38,7 @@ func (o *Oracle) Extract(ctx context.Context) (*entity.Schema, error) {
 }
 
 func (o *Oracle) loadTables(ctx context.Context, s *entity.Schema) error {
-	rows, err := o.db.QueryContext(ctx, `
-		SELECT t.TABLE_NAME, t.TEMPORARY, c.COMMENTS
-		  FROM ALL_TABLES t
-		  LEFT JOIN ALL_TAB_COMMENTS c ON c.OWNER = t.OWNER AND c.TABLE_NAME = t.TABLE_NAME
-		 WHERE t.OWNER = :1
-		   AND t.NESTED = 'NO' AND t.SECONDARY = 'N' AND t.DROPPED = 'NO'
-		   AND (t.IOT_TYPE IS NULL OR t.IOT_TYPE = 'IOT')
-		   AND NOT EXISTS (SELECT 1 FROM ALL_MVIEWS m WHERE m.OWNER = t.OWNER AND m.MVIEW_NAME = t.TABLE_NAME)`, o.schema)
+	rows, err := o.db.QueryContext(ctx, sqlText(qTables), o.schema)
 	if err != nil {
 		return err
 	}
@@ -68,9 +61,7 @@ func (o *Oracle) loadTables(ctx context.Context, s *entity.Schema) error {
 
 func (o *Oracle) loadColumns(ctx context.Context, s *entity.Schema) error {
 	comments := map[string]string{}
-	crows, err := o.db.QueryContext(ctx, `
-		SELECT TABLE_NAME, COLUMN_NAME, COMMENTS FROM ALL_COL_COMMENTS
-		 WHERE OWNER = :1 AND COMMENTS IS NOT NULL`, o.schema)
+	crows, err := o.db.QueryContext(ctx, sqlText(qColumnComments), o.schema)
 	if err != nil {
 		return err
 	}
@@ -87,12 +78,7 @@ func (o *Oracle) loadColumns(ctx context.Context, s *entity.Schema) error {
 		return err
 	}
 
-	rows, err := o.db.QueryContext(ctx, `
-		SELECT TABLE_NAME, COLUMN_NAME, DATA_TYPE, DATA_LENGTH, DATA_PRECISION, DATA_SCALE,
-		       CHAR_LENGTH, CHAR_USED, NULLABLE, DATA_DEFAULT, VIRTUAL_COLUMN
-		  FROM ALL_TAB_COLS
-		 WHERE OWNER = :1 AND HIDDEN_COLUMN = 'NO'
-		 ORDER BY TABLE_NAME, COLUMN_ID`, o.schema)
+	rows, err := o.db.QueryContext(ctx, sqlText(qColumns), o.schema)
 	if err != nil {
 		return err
 	}
@@ -162,8 +148,7 @@ func formatType(dataType string, length int64, precision, scale sql.NullInt64, c
 }
 
 func (o *Oracle) loadIdentity(ctx context.Context, s *entity.Schema) error {
-	rows, err := o.db.QueryContext(ctx, `
-		SELECT TABLE_NAME, COLUMN_NAME, GENERATION_TYPE FROM ALL_TAB_IDENTITY_COLS WHERE OWNER = :1`, o.schema)
+	rows, err := o.db.QueryContext(ctx, sqlText(qIdentityColumns), o.schema)
 	if err != nil {
 		// 11g 에는 뷰가 없다
 		s.Warnings = append(s.Warnings, "IDENTITY 컬럼 정보를 읽지 못했습니다 (12c 미만이면 정상): "+err.Error())
@@ -195,9 +180,7 @@ var reNotNullCheck = regexp.MustCompile(`^"[^"]+" IS NOT NULL$`)
 func (o *Oracle) loadConstraints(ctx context.Context, s *entity.Schema) error {
 	// 제약조건 컬럼
 	columns := map[string][]string{}
-	crows, err := o.db.QueryContext(ctx, `
-		SELECT CONSTRAINT_NAME, COLUMN_NAME FROM ALL_CONS_COLUMNS
-		 WHERE OWNER = :1 ORDER BY CONSTRAINT_NAME, POSITION`, o.schema)
+	crows, err := o.db.QueryContext(ctx, sqlText(qConstraintColumns), o.schema)
 	if err != nil {
 		return err
 	}
@@ -220,13 +203,7 @@ func (o *Oracle) loadConstraints(ctx context.Context, s *entity.Schema) error {
 		columns      []string
 	}
 	refs := map[string]*ref{}
-	rrows, err := o.db.QueryContext(ctx, `
-		SELECT c.CONSTRAINT_NAME, r.OWNER, r.TABLE_NAME, rc.COLUMN_NAME
-		  FROM ALL_CONSTRAINTS c
-		  JOIN ALL_CONSTRAINTS r ON r.OWNER = c.R_OWNER AND r.CONSTRAINT_NAME = c.R_CONSTRAINT_NAME
-		  JOIN ALL_CONS_COLUMNS rc ON rc.OWNER = r.OWNER AND rc.CONSTRAINT_NAME = r.CONSTRAINT_NAME
-		 WHERE c.OWNER = :1 AND c.CONSTRAINT_TYPE = 'R'
-		 ORDER BY c.CONSTRAINT_NAME, rc.POSITION`, o.schema)
+	rrows, err := o.db.QueryContext(ctx, sqlText(qForeignKeyRefs), o.schema)
 	if err != nil {
 		return err
 	}
@@ -248,11 +225,7 @@ func (o *Oracle) loadConstraints(ctx context.Context, s *entity.Schema) error {
 		return err
 	}
 
-	rows, err := o.db.QueryContext(ctx, `
-		SELECT TABLE_NAME, CONSTRAINT_NAME, CONSTRAINT_TYPE, SEARCH_CONDITION, DELETE_RULE, GENERATED
-		  FROM ALL_CONSTRAINTS
-		 WHERE OWNER = :1 AND CONSTRAINT_TYPE IN ('P', 'U', 'R', 'C')
-		 ORDER BY TABLE_NAME, CONSTRAINT_NAME`, o.schema)
+	rows, err := o.db.QueryContext(ctx, sqlText(qConstraints), o.schema)
 	if err != nil {
 		return err
 	}
@@ -312,9 +285,7 @@ func (o *Oracle) loadIndexes(ctx context.Context, s *entity.Schema) error {
 	// PK/UNIQUE 제약이 제약 이름과 다른 이름의 인덱스를 쓰면 그 인덱스를 제약에 붙여 비교한다.
 	type backingCons struct{ table, constraint, typ string }
 	backing := map[string][]backingCons{}
-	brows, err := o.db.QueryContext(ctx, `
-		SELECT INDEX_NAME, TABLE_NAME, CONSTRAINT_NAME, CONSTRAINT_TYPE FROM ALL_CONSTRAINTS
-		 WHERE OWNER = :1 AND CONSTRAINT_TYPE IN ('P', 'U') AND INDEX_NAME IS NOT NULL`, o.schema)
+	brows, err := o.db.QueryContext(ctx, sqlText(qConstraintIndexes), o.schema)
 	if err != nil {
 		return err
 	}
@@ -334,14 +305,7 @@ func (o *Oracle) loadIndexes(ctx context.Context, s *entity.Schema) error {
 
 	// 인덱스 컬럼 (함수 기반 인덱스는 식으로 대체)
 	columns := map[string][]string{}
-	crows, err := o.db.QueryContext(ctx, `
-		SELECT ic.INDEX_NAME, ic.COLUMN_NAME, ic.DESCEND, ie.COLUMN_EXPRESSION
-		  FROM ALL_IND_COLUMNS ic
-		  LEFT JOIN ALL_IND_EXPRESSIONS ie
-		    ON ie.INDEX_OWNER = ic.INDEX_OWNER AND ie.INDEX_NAME = ic.INDEX_NAME
-		   AND ie.COLUMN_POSITION = ic.COLUMN_POSITION
-		 WHERE ic.INDEX_OWNER = :1
-		 ORDER BY ic.INDEX_NAME, ic.COLUMN_POSITION`, o.schema)
+	crows, err := o.db.QueryContext(ctx, sqlText(qIndexColumns), o.schema)
 	if err != nil {
 		return err
 	}
@@ -366,13 +330,7 @@ func (o *Oracle) loadIndexes(ctx context.Context, s *entity.Schema) error {
 		return err
 	}
 
-	rows, err := o.db.QueryContext(ctx, `
-		SELECT i.TABLE_NAME, i.INDEX_NAME, i.INDEX_TYPE, i.UNIQUENESS, i.GENERATED, p.LOCALITY
-		  FROM ALL_INDEXES i
-		  LEFT JOIN ALL_PART_INDEXES p ON p.OWNER = i.OWNER AND p.INDEX_NAME = i.INDEX_NAME
-		 WHERE i.OWNER = :1 AND i.TABLE_OWNER = :2
-		   AND i.INDEX_TYPE NOT IN ('LOB', 'IOT - TOP', 'CLUSTER')
-		 ORDER BY i.TABLE_NAME, i.INDEX_NAME`, o.schema, o.schema)
+	rows, err := o.db.QueryContext(ctx, sqlText(qIndexes), o.schema, o.schema)
 	if err != nil {
 		return err
 	}
@@ -427,9 +385,7 @@ func (o *Oracle) loadIndexes(ctx context.Context, s *entity.Schema) error {
 
 func (o *Oracle) loadPartitions(ctx context.Context, s *entity.Schema) error {
 	keys := map[string][]string{}
-	krows, err := o.db.QueryContext(ctx, `
-		SELECT NAME, COLUMN_NAME FROM ALL_PART_KEY_COLUMNS
-		 WHERE OWNER = :1 AND OBJECT_TYPE = 'TABLE' ORDER BY NAME, COLUMN_POSITION`, o.schema)
+	krows, err := o.db.QueryContext(ctx, sqlText(qPartitionKeys), o.schema)
 	if err != nil {
 		return err
 	}
@@ -446,9 +402,7 @@ func (o *Oracle) loadPartitions(ctx context.Context, s *entity.Schema) error {
 		return err
 	}
 
-	trows, err := o.db.QueryContext(ctx, `
-		SELECT TABLE_NAME, PARTITIONING_TYPE, SUBPARTITIONING_TYPE, INTERVAL
-		  FROM ALL_PART_TABLES WHERE OWNER = :1`, o.schema)
+	trows, err := o.db.QueryContext(ctx, sqlText(qPartitionTables), o.schema)
 	if err != nil {
 		return err
 	}
@@ -481,10 +435,7 @@ func (o *Oracle) loadPartitions(ctx context.Context, s *entity.Schema) error {
 		return err
 	}
 
-	rows, err := o.db.QueryContext(ctx, `
-		SELECT TABLE_NAME, PARTITION_NAME, HIGH_VALUE, INTERVAL
-		  FROM ALL_TAB_PARTITIONS WHERE TABLE_OWNER = :1
-		 ORDER BY TABLE_NAME, PARTITION_POSITION`, o.schema)
+	rows, err := o.db.QueryContext(ctx, sqlText(qPartitions), o.schema)
 	if err != nil {
 		return err
 	}
@@ -506,11 +457,7 @@ func (o *Oracle) loadPartitions(ctx context.Context, s *entity.Schema) error {
 }
 
 func (o *Oracle) loadSequences(ctx context.Context, s *entity.Schema) error {
-	rows, err := o.db.QueryContext(ctx, `
-		SELECT SEQUENCE_NAME, TO_CHAR(MIN_VALUE), TO_CHAR(MAX_VALUE), TO_CHAR(INCREMENT_BY),
-		       CYCLE_FLAG, TO_CHAR(CACHE_SIZE), TO_CHAR(LAST_NUMBER)
-		  FROM ALL_SEQUENCES
-		 WHERE SEQUENCE_OWNER = :1 AND SEQUENCE_NAME NOT LIKE 'ISEQ$$%'`, o.schema)
+	rows, err := o.db.QueryContext(ctx, sqlText(qSequences), o.schema)
 	if err != nil {
 		return err
 	}
@@ -531,11 +478,7 @@ func (o *Oracle) loadSequences(ctx context.Context, s *entity.Schema) error {
 
 func (o *Oracle) loadViews(ctx context.Context, s *entity.Schema) error {
 	columns := map[string][]string{}
-	crows, err := o.db.QueryContext(ctx, `
-		SELECT c.TABLE_NAME, c.COLUMN_NAME
-		  FROM ALL_TAB_COLUMNS c
-		  JOIN ALL_VIEWS v ON v.OWNER = c.OWNER AND v.VIEW_NAME = c.TABLE_NAME
-		 WHERE c.OWNER = :1 ORDER BY c.TABLE_NAME, c.COLUMN_ID`, o.schema)
+	crows, err := o.db.QueryContext(ctx, sqlText(qViewColumns), o.schema)
 	if err != nil {
 		return err
 	}
@@ -552,7 +495,7 @@ func (o *Oracle) loadViews(ctx context.Context, s *entity.Schema) error {
 		return err
 	}
 
-	rows, err := o.db.QueryContext(ctx, `SELECT VIEW_NAME, TEXT FROM ALL_VIEWS WHERE OWNER = :1`, o.schema)
+	rows, err := o.db.QueryContext(ctx, sqlText(qViews), o.schema)
 	if err != nil {
 		return err
 	}
@@ -573,11 +516,7 @@ func (o *Oracle) loadViews(ctx context.Context, s *entity.Schema) error {
 }
 
 func (o *Oracle) loadSource(ctx context.Context, s *entity.Schema) error {
-	rows, err := o.db.QueryContext(ctx, `
-		SELECT TYPE, NAME, TEXT FROM ALL_SOURCE
-		 WHERE OWNER = :1 AND TYPE IN ('PROCEDURE', 'FUNCTION', 'PACKAGE', 'PACKAGE BODY', 'TRIGGER')
-		   AND NAME NOT LIKE 'BIN$%'
-		 ORDER BY TYPE, NAME, LINE`, o.schema)
+	rows, err := o.db.QueryContext(ctx, sqlText(qSource), o.schema)
 	if err != nil {
 		return err
 	}
@@ -615,10 +554,7 @@ func (o *Oracle) loadSource(ctx context.Context, s *entity.Schema) error {
 
 // DBMS_SCHEDULER 잡을 maria EVENT 에 대응하는 관리 대상으로 읽는다.
 func (o *Oracle) loadJobs(ctx context.Context, s *entity.Schema) error {
-	rows, err := o.db.QueryContext(ctx, `
-		SELECT JOB_NAME, JOB_TYPE, JOB_ACTION, REPEAT_INTERVAL, ENABLED, COMMENTS,
-		       PROGRAM_NAME, SCHEDULE_NAME, NUMBER_OF_ARGUMENTS
-		  FROM ALL_SCHEDULER_JOBS WHERE OWNER = :1`, o.schema)
+	rows, err := o.db.QueryContext(ctx, sqlText(qJobs), o.schema)
 	if err != nil {
 		return err
 	}

@@ -153,6 +153,17 @@ MariaDB 이벤트, Oracle 패키지/잡. 객체 이름에는 스키마와 `TABLE
 
 `-out`을 생략하면 `<입력 파일>.transformed.sql`로 저장합니다.
 
+## 카탈로그 조회 쿼리
+
+비교와 추출은 같은 쿼리로 스키마를 읽습니다. 쿼리는 `.sql` 파일로 두고 빌드할 때 바이너리에 포함합니다 (`go:embed`).
+
+- MariaDB: `internal/db/db-handler/maria/queries/` (`information_schema`, `SHOW CREATE`)
+- Oracle: `internal/db/db-handler/oracle/queries/` (`ALL_*` 딕셔너리 뷰)
+
+각 파일 머리 주석에 용도와 바인드 값이 적혀 있습니다. 바인드 자리(MariaDB `?`, Oracle `:1`/`:2`)에 스키마 이름(Oracle 은 대문자)을
+넣으면 `mariadb`/`sqlplus`에서 그대로 실행해 볼 수 있습니다. `sequence.sql`, `show_create.sql`은 식별자를 `%s` 자리에 넣는 형식입니다.
+쿼리를 고친 뒤에는 다시 빌드해야 반영됩니다.
+
 ## 의존성 변경
 
 `go.mod`에서 라이브러리를 추가하거나 버전을 바꾼 뒤에는 `go mod tidy`를 실행합니다.
