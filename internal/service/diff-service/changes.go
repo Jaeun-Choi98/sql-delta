@@ -46,6 +46,9 @@ func Changes(r *Result) []Change {
 		for _, c := range td.DropColumns {
 			add(ActionDrop, "COLUMN", td.Name, c.Name, c.Type)
 		}
+		for _, rn := range td.RenameIndexes {
+			add(ActionAlter, "INDEX", td.Name, rn.To, fmt.Sprintf("제약 %s 의 인덱스 이름 %s → %s", rn.Constraint, rn.From, rn.To))
+		}
 		if td.PrimaryKeyChanged {
 			add(ActionAlter, "PRIMARY KEY", td.Name, pkName(td.Source.PrimaryKey, td.Target.PrimaryKey),
 				fmt.Sprintf("(%s) → (%s)", pkColumns(td.Target.PrimaryKey), pkColumns(td.Source.PrimaryKey)))
@@ -185,7 +188,11 @@ func pkColumns(c *entity.Constraint) string {
 	if c == nil {
 		return "없음"
 	}
-	return strings.Join(c.Columns, ", ")
+	s := strings.Join(c.Columns, ", ")
+	if c.Index != nil {
+		s += " / 인덱스 " + c.Index.Name
+	}
+	return s
 }
 
 func yesNo(b bool) string {

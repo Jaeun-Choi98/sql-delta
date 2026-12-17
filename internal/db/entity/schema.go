@@ -96,7 +96,7 @@ type Constraint struct {
 	OnDelete    string
 	OnUpdate    string
 	SystemNamed bool   // 이름이 DB 자동 생성(oracle SYS_C...)이면 이름 대신 정의로 대조
-	Index       *Index // oracle UNIQUE: 제약 이름과 다른 이름의 인덱스를 쓸 때만 채움 (USING INDEX)
+	Index       *Index // oracle PK/UNIQUE: 제약 이름과 다른 이름의 인덱스를 쓸 때만 채움 (USING INDEX)
 }
 
 type Index struct {

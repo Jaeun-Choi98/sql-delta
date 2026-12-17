@@ -28,6 +28,7 @@ type dialect interface {
 	alterTable(d *TableDiff) []stmt     // 컬럼 추가/변경, 코멘트 (pkInAlter 면 PK 변경 포함)
 	pkInAlter() bool                    // PK 변경을 alterTable 에서 함께 처리하는지
 	dropPrimaryKey(t *entity.Table) stmt
+	renameIndex(table string, r IndexRename) stmt
 	addPrimaryKey(table string, pk *entity.Constraint) stmt
 	dropColumn(table string, c *entity.Column) stmt
 	partition(d *TableDiff) []stmt
@@ -88,6 +89,9 @@ func buildSections(r *Result, d dialect) ([]section, []string) {
 		}
 		if td.PrimaryKeyChanged && !d.pkInAlter() && td.Target.PrimaryKey != nil {
 			pks = append(pks, d.dropPrimaryKey(td.Target))
+			if refs := referencingFKs(r.Target, td.Name); len(refs) > 0 {
+				warnings = append(warnings, fmt.Sprintf("%s: 기본키를 다시 만들어야 하는데 외래키 %s 가 참조하고 있어 삭제가 실패할 수 있습니다 (외래키 삭제 후 재생성 필요)", td.Name, strings.Join(refs, ", ")))
+			}
 		}
 		for _, idx := range td.ModIndexes {
 			idxs = append(idxs, d.dropIndex(td.Name, idx))
@@ -104,6 +108,9 @@ func buildSections(r *Result, d dialect) ([]section, []string) {
 	alter := section{title: "테이블 변경 (컬럼, 기본키, 코멘트, 파티션)"}
 	for _, td := range r.AlterTables {
 		alter.stmts = append(alter.stmts, d.alterTable(td)...)
+		for _, rn := range td.RenameIndexes {
+			alter.stmts = append(alter.stmts, d.renameIndex(td.Name, rn))
+		}
 		if td.Partition != nil {
 			alter.stmts = append(alter.stmts, d.partition(td)...)
 		}
@@ -244,6 +251,20 @@ func seqOptions(s, tgt *entity.Sequence) string {
 		}
 	}
 	return strings.Join(opts, " ")
+}
+
+// table 을 참조하는 다른 테이블의 외래키 이름
+func referencingFKs(s *entity.Schema, table string) []string {
+	var out []string
+	for _, t := range s.Tables {
+		for _, c := range t.Constraints {
+			if c.Type == entity.ConForeign && c.RefSchema == "" && s.DBType.Fold(c.RefTable) == s.DBType.Fold(table) && s.DBType.Fold(t.Name) != s.DBType.Fold(table) {
+				out = append(out, t.Name+"."+c.Name)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 func concat(lists ...[]stmt) []stmt {

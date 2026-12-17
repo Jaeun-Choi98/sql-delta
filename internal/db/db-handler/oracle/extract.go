@@ -309,7 +309,7 @@ func (o *Oracle) loadConstraints(ctx context.Context, s *entity.Schema) error {
 
 func (o *Oracle) loadIndexes(ctx context.Context, s *entity.Schema) error {
 	// PK/UK 제약이 사용하는 인덱스는 제약조건으로 비교하므로 인덱스 목록에서 제외한다.
-	// UNIQUE 제약이 제약 이름과 다른 이름의 인덱스를 쓰면 그 인덱스를 제약에 붙여 비교한다.
+	// PK/UNIQUE 제약이 제약 이름과 다른 이름의 인덱스를 쓰면 그 인덱스를 제약에 붙여 비교한다.
 	type backingCons struct{ table, constraint, typ string }
 	backing := map[string][]backingCons{}
 	brows, err := o.db.QueryContext(ctx, `
@@ -390,12 +390,16 @@ func (o *Oracle) loadIndexes(ctx context.Context, s *entity.Schema) error {
 		}
 		if cons, ok := backing[name]; ok {
 			for _, b := range cons {
-				if b.typ != "U" || b.constraint == name || generated == "Y" {
+				if b.constraint == name || generated == "Y" {
 					continue // 제약이 만든 기본 이름 인덱스
 				}
+				idx := &entity.Index{Name: name, Unique: uniqueness == "UNIQUE", Kind: "NORMAL", Columns: columns[name]}
+				if b.typ == "P" && t.PrimaryKey != nil && t.PrimaryKey.Name == b.constraint {
+					t.PrimaryKey.Index = idx
+				}
 				for _, con := range t.Constraints {
-					if con.Type == entity.ConUnique && con.Name == b.constraint {
-						con.Index = &entity.Index{Name: name, Unique: uniqueness == "UNIQUE", Kind: "NORMAL", Columns: columns[name]}
+					if b.typ == "U" && con.Type == entity.ConUnique && con.Name == b.constraint {
+						con.Index = idx
 					}
 				}
 			}

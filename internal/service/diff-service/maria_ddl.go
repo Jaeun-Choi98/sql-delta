@@ -164,6 +164,11 @@ func (m *mariaDialect) dropPrimaryKey(t *entity.Table) stmt {
 	return stmt{sql: fmt.Sprintf("ALTER TABLE %s DROP PRIMARY KEY", m.q(t.Name))}
 }
 
+// maria 는 PK/UNIQUE 가 곧 인덱스라 쓰이지 않지만 인터페이스를 맞춘다.
+func (m *mariaDialect) renameIndex(table string, r IndexRename) stmt {
+	return stmt{sql: fmt.Sprintf("ALTER TABLE %s RENAME INDEX %s TO %s", m.q(table), m.q(r.From), m.q(r.To))}
+}
+
 func (m *mariaDialect) addPrimaryKey(table string, pk *entity.Constraint) stmt {
 	return stmt{sql: fmt.Sprintf("ALTER TABLE %s ADD PRIMARY KEY (%s)", m.q(table), m.qList(pk.Columns))}
 }

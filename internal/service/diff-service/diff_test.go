@@ -416,15 +416,15 @@ func TestTablespaceValidate(t *testing.T) {
 }
 
 func TestOracleUniqueIndexName(t *testing.T) {
-	uk := func(idx string) *entity.Constraint {
+	uk := func(idx string, unique bool, cols ...string) *entity.Constraint {
 		c := &entity.Constraint{Name: "UK_CODE", Type: entity.ConUnique, Columns: []string{"CODE"}}
 		if idx != "" {
-			c.Index = &entity.Index{Name: idx, Unique: true, Kind: "NORMAL", Columns: []string{`"CODE"`}}
+			c.Index = &entity.Index{Name: idx, Unique: unique, Kind: "NORMAL", Columns: cols}
 		}
 		return c
 	}
 	table := func(con *entity.Constraint) *entity.Table {
-		return &entity.Table{Name: "T", Columns: []*entity.Column{{Name: "CODE", Type: "VARCHAR2(10 BYTE)"}}, Constraints: []*entity.Constraint{con}}
+		return &entity.Table{Name: "T", Columns: []*entity.Column{{Name: "CODE", Type: "VARCHAR2(10 BYTE)"}, {Name: "DT", Type: "DATE"}}, Constraints: []*entity.Constraint{con}}
 	}
 	run := func(src, tgt *entity.Constraint) (*Result, string) {
 		s, g := entity.NewSchema(entity.Oracle, "APP"), entity.NewSchema(entity.Oracle, "APP_DEV")
@@ -433,38 +433,96 @@ func TestOracleUniqueIndexName(t *testing.T) {
 		return r, render(r, config.DropComment)
 	}
 
-	if r, _ := run(uk("UX_CODE"), uk("UX_CODE")); !r.Empty() {
+	if r, _ := run(uk("UX_CODE", true, `"CODE"`), uk("UX_CODE", true, `"CODE"`)); !r.Empty() {
 		t.Fatalf("same index name should not differ")
 	}
-	if r, _ := run(uk(""), uk("")); !r.Empty() {
+	if r, _ := run(uk("", true), uk("", true)); !r.Empty() {
 		t.Fatalf("default index should not differ")
 	}
 
-	// 소스만 별도 이름 인덱스: 제약 삭제 후 USING INDEX (CREATE ...) 로 재생성
-	_, out := run(uk("UX_CODE"), uk(""))
+	// 이름만 다름: 제약은 그대로 두고 인덱스 이름만 바꾼다
+	r, out := run(uk("UX_CODE", true, `"CODE"`), uk("", true))
+	if !strings.Contains(out, `ALTER INDEX "UK_CODE" RENAME TO "UX_CODE";`) || strings.Contains(out, "DROP CONSTRAINT") {
+		t.Errorf("rename to custom:\n%s", out)
+	}
+	if ch := Changes(r); len(ch) != 1 || ch[0].Kind != "INDEX" || ch[0].Action != ActionAlter || !strings.Contains(ch[0].Detail, "UK_CODE → UX_CODE") {
+		t.Errorf("change list: %+v", ch)
+	}
+	_, out = run(uk("", true), uk("UX_OLD", true, `"CODE"`))
+	if !strings.Contains(out, `ALTER INDEX "UX_OLD" RENAME TO "UK_CODE";`) {
+		t.Errorf("rename to default:\n%s", out)
+	}
+
+	// 구성이 다름(UNIQUE 아닌 두 컬럼 인덱스): 제약 삭제 후 USING INDEX (CREATE ...) 로 재생성
+	_, out = run(uk("IX_CODE_DT", false, `"CODE"`, `"DT"`), uk("", true))
 	for _, want := range []string{
 		`ALTER TABLE "T" DROP CONSTRAINT "UK_CODE";`,
-		`ALTER TABLE "T" ADD CONSTRAINT "UK_CODE" UNIQUE ("CODE") USING INDEX (CREATE UNIQUE INDEX "UX_CODE" ON "T" ("CODE"));`,
+		`ALTER TABLE "T" ADD CONSTRAINT "UK_CODE" UNIQUE ("CODE") USING INDEX (CREATE INDEX "IX_CODE_DT" ON "T" ("CODE", "DT"));`,
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q\n%s", want, out)
 		}
 	}
-
-	// 타겟만 별도 이름 인덱스: 인덱스까지 지우고 기본 인덱스로 재생성
-	r, out := run(uk(""), uk("UX_OLD"))
+	_, out = run(uk("", true), uk("IX_CODE_DT", false, `"CODE"`, `"DT"`))
 	if !strings.Contains(out, `ALTER TABLE "T" DROP CONSTRAINT "UK_CODE" DROP INDEX;`) ||
 		!strings.Contains(out, `ALTER TABLE "T" ADD CONSTRAINT "UK_CODE" UNIQUE ("CODE");`) {
 		t.Errorf("target-only index:\n%s", out)
 	}
-	found := false
-	for _, ch := range Changes(r) {
-		if ch.Kind == "CONSTRAINT" && ch.Action == ActionAlter {
-			found = true
+}
+
+func TestOraclePrimaryKeyIndexName(t *testing.T) {
+	pk := func(name, idx string, unique bool, cols ...string) *entity.Constraint {
+		c := &entity.Constraint{Name: name, Type: entity.ConPrimary, Columns: []string{"ID"}, SystemNamed: strings.HasPrefix(name, "SYS_")}
+		if idx != "" {
+			c.Index = &entity.Index{Name: idx, Unique: unique, Kind: "NORMAL", Columns: cols}
+		}
+		return c
+	}
+	run := func(src, tgt *entity.Constraint) (*Result, string, []string) {
+		s, g := entity.NewSchema(entity.Oracle, "APP"), entity.NewSchema(entity.Oracle, "APP_DEV")
+		cols := func() []*entity.Column {
+			return []*entity.Column{{Name: "ID", Type: "NUMBER(10)"}, {Name: "DT", Type: "DATE"}}
+		}
+		s.Tables["T"] = &entity.Table{Name: "T", Columns: cols(), PrimaryKey: src}
+		g.Tables["T"] = &entity.Table{Name: "T", Columns: cols(), PrimaryKey: tgt}
+		// 타겟에서 T 의 PK 를 참조하는 FK
+		g.Tables["C"] = &entity.Table{Name: "C", Columns: []*entity.Column{{Name: "T_ID", Type: "NUMBER(10)"}},
+			Constraints: []*entity.Constraint{{Name: "FK_C_T", Type: entity.ConForeign, Columns: []string{"T_ID"}, RefTable: "T", RefColumns: []string{"ID"}}}}
+		s.Tables["C"] = g.Tables["C"]
+		r := Compare(s, g)
+		out, warns := Render(r, scriptMeta{Source: "s", Target: "t", DropMode: config.DropComment, GeneratedAt: time.Now()})
+		return r, out, warns
+	}
+
+	if r, _, _ := run(pk("PK_T", "PX_T", true, `"ID"`), pk("PK_T", "PX_T", true, `"ID"`)); !r.Empty() {
+		t.Fatal("same pk index should not differ")
+	}
+	// 이름만 다름 → RENAME, PK 는 건드리지 않음
+	_, out, _ := run(pk("PK_T", "PX_T", true, `"ID"`), pk("PK_T", "", true))
+	if !strings.Contains(out, `ALTER INDEX "PK_T" RENAME TO "PX_T";`) || strings.Contains(out, "DROP PRIMARY KEY") {
+		t.Errorf("pk rename:\n%s", out)
+	}
+	// 시스템 이름 PK: 기본 인덱스로 돌아갈 때는 타겟 제약 이름으로
+	_, out, _ = run(pk("SYS_C001", "", true), pk("SYS_C999", "PX_T", true, `"ID"`))
+	if !strings.Contains(out, `ALTER INDEX "PX_T" RENAME TO "SYS_C999";`) {
+		t.Errorf("system pk rename:\n%s", out)
+	}
+	// 구성이 다름 → PK 재생성 + FK 참조 주의
+	_, out, warns := run(pk("PK_T", "IX_T_ID_DT", false, `"ID"`, `"DT"`), pk("PK_T", "", true))
+	for _, want := range []string{
+		`ALTER TABLE "T" DROP PRIMARY KEY;`,
+		`ALTER TABLE "T" ADD CONSTRAINT "PK_T" PRIMARY KEY ("ID") USING INDEX (CREATE INDEX "IX_T_ID_DT" ON "T" ("ID", "DT"));`,
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q\n%s", want, out)
 		}
 	}
-	if !found {
-		t.Errorf("change list should show constraint as altered: %+v", Changes(r))
+	if !strings.Contains(strings.Join(warns, "\n"), "C.FK_C_T") {
+		t.Errorf("fk warning missing: %v", warns)
+	}
+	_, out, _ = run(pk("PK_T", "", true), pk("PK_T", "IX_T_ID_DT", false, `"ID"`, `"DT"`))
+	if !strings.Contains(out, `ALTER TABLE "T" DROP PRIMARY KEY DROP INDEX;`) {
+		t.Errorf("drop pk with index:\n%s", out)
 	}
 }
 

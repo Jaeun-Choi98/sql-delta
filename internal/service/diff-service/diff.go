@@ -42,8 +42,16 @@ type TableDiff struct {
 	ModIndexes      []*entity.Index // Target 정의 (삭제 후 재생성)
 	DropIndexes     []*entity.Index // Target 에만 있음
 
+	// PK/UNIQUE 제약이 쓰는 인덱스의 구성은 같고 이름만 다를 때 (제약은 그대로 두고 인덱스 이름만 바꾼다)
+	RenameIndexes []IndexRename
+
 	CommentChanged bool
 	Partition      *PartitionDiff
+}
+
+type IndexRename struct {
+	Constraint string // Source 제약 이름 (변경 목록 표시용)
+	From, To   string
 }
 
 type SequenceChange struct {
@@ -74,7 +82,7 @@ func (d *TableDiff) empty() bool {
 	return len(d.AddColumns) == 0 && len(d.ModColumns) == 0 && len(d.DropColumns) == 0 &&
 		!d.PrimaryKeyChanged && len(d.AddConstraints) == 0 && len(d.ModConstraints) == 0 &&
 		len(d.DropConstraints) == 0 && len(d.AddIndexes) == 0 && len(d.ModIndexes) == 0 &&
-		len(d.DropIndexes) == 0 && !d.CommentChanged && d.Partition == nil
+		len(d.DropIndexes) == 0 && len(d.RenameIndexes) == 0 && !d.CommentChanged && d.Partition == nil
 }
 
 func (r *Result) Empty() bool {
@@ -174,6 +182,12 @@ func (c comparer) table(s, t *entity.Table) *TableDiff {
 	if (s.PrimaryKey == nil) != (t.PrimaryKey == nil) ||
 		s.PrimaryKey != nil && c.names(s.PrimaryKey.Columns) != c.names(t.PrimaryKey.Columns) {
 		d.PrimaryKeyChanged = true
+	} else if s.PrimaryKey != nil && c.consIndex(s.PrimaryKey) != c.consIndex(t.PrimaryKey) {
+		if r, ok := c.indexRename(s.PrimaryKey, t.PrimaryKey); ok {
+			d.RenameIndexes = append(d.RenameIndexes, r)
+		} else {
+			d.PrimaryKeyChanged = true
+		}
 	}
 
 	// UNIQUE/CHECK/FK
@@ -188,9 +202,16 @@ func (c comparer) table(s, t *entity.Table) *TableDiff {
 		tc, ok := tcons[k]
 		if !ok {
 			d.AddConstraints = append(d.AddConstraints, sc)
-		} else if c.consSig(sc) != c.consSig(tc) || c.consIndex(sc) != c.consIndex(tc) {
+		} else if c.consSig(sc) != c.consSig(tc) {
 			d.ModConstraints = append(d.ModConstraints, tc)
 			d.AddConstraints = append(d.AddConstraints, sc)
+		} else if c.consIndex(sc) != c.consIndex(tc) {
+			if r, ok := c.indexRename(sc, tc); ok {
+				d.RenameIndexes = append(d.RenameIndexes, r)
+			} else {
+				d.ModConstraints = append(d.ModConstraints, tc)
+				d.AddConstraints = append(d.AddConstraints, sc)
+			}
 		}
 	}
 	for _, tc := range t.Constraints {
@@ -283,6 +304,32 @@ func (c comparer) consIndex(con *entity.Constraint) string {
 		return ""
 	}
 	return c.fold(con.Index.Name) + "|" + c.indexSig(con.Index)
+}
+
+// 제약이 쓰는 인덱스. 이름이 제약과 같은 기본 인덱스(Index == nil)는 제약 컬럼의 UNIQUE 인덱스로 본다.
+func constraintIndex(con *entity.Constraint) *entity.Index {
+	if con.Index != nil {
+		return con.Index
+	}
+	cols := make([]string, len(con.Columns))
+	for i, col := range con.Columns {
+		cols[i] = `"` + col + `"`
+	}
+	return &entity.Index{Name: con.Name, Unique: true, Kind: "NORMAL", Columns: cols}
+}
+
+// 인덱스 구성(UNIQUE 여부, 컬럼)이 같으면 이름만 바꾸면 된다.
+// 바꿀 이름은 Source 인덱스 이름, Source 가 기본 인덱스면 Target 제약 이름(= 기본 인덱스 이름).
+func (c comparer) indexRename(src, tgt *entity.Constraint) (IndexRename, bool) {
+	si, ti := constraintIndex(src), constraintIndex(tgt)
+	if c.indexSig(si) != c.indexSig(ti) {
+		return IndexRename{}, false
+	}
+	to := si.Name
+	if src.Index == nil {
+		to = tgt.Name
+	}
+	return IndexRename{Constraint: src.Name, From: ti.Name, To: to}, ti.Name != to
 }
 
 func (c comparer) indexKey(idx *entity.Index) string {

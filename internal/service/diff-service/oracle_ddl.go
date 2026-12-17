@@ -63,6 +63,9 @@ func (o *oracleDialect) constraintClause(table string, c *entity.Constraint) str
 	}
 	switch c.Type {
 	case entity.ConPrimary:
+		if c.Index != nil {
+			return name + "PRIMARY KEY (" + o.qList(c.Columns) + ") USING INDEX (" + o.indexDDL(table, c.Index) + ")"
+		}
 		return name + "PRIMARY KEY (" + o.qList(c.Columns) + ")" + o.usingIndex()
 	case entity.ConUnique:
 		if c.Index != nil {
@@ -209,7 +212,15 @@ func (o *oracleDialect) alterTable(d *TableDiff) []stmt {
 func (o *oracleDialect) pkInAlter() bool { return false }
 
 func (o *oracleDialect) dropPrimaryKey(t *entity.Table) stmt {
-	return stmt{sql: fmt.Sprintf("ALTER TABLE %s DROP PRIMARY KEY", o.q(t.Name))}
+	sql := fmt.Sprintf("ALTER TABLE %s DROP PRIMARY KEY", o.q(t.Name))
+	if t.PrimaryKey != nil && t.PrimaryKey.Index != nil {
+		sql += " DROP INDEX" // 따로 이름 붙인 인덱스는 기본적으로 남으므로 함께 지운다
+	}
+	return stmt{sql: sql}
+}
+
+func (o *oracleDialect) renameIndex(_ string, r IndexRename) stmt {
+	return stmt{sql: fmt.Sprintf("ALTER INDEX %s RENAME TO %s", o.q(r.From), o.q(r.To))}
 }
 
 func (o *oracleDialect) addPrimaryKey(table string, pk *entity.Constraint) stmt {
