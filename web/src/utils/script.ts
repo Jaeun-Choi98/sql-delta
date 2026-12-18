@@ -9,13 +9,41 @@ export function downloadText(fileName: string, text: string): void {
   URL.revokeObjectURL(url)
 }
 
+// navigator.clipboard 는 HTTPS 나 localhost 에서만 있다. 폐쇄망에서 http://IP 로 접속하면 없으므로
+// 숨긴 입력란을 선택해 복사 명령으로 복사한다.
 export async function copyText(text: string): Promise<boolean> {
-  try {
-    await navigator.clipboard.writeText(text)
-    return true
-  } catch {
-    return false
+  if (navigator.clipboard && window.isSecureContext) {
+    try {
+      await navigator.clipboard.writeText(text)
+      return true
+    } catch {
+      // 권한 거부 등: 아래 방식으로 다시 시도
+    }
   }
+  return copyWithSelection(text)
+}
+
+function copyWithSelection(text: string): boolean {
+  const active = document.activeElement instanceof HTMLElement ? document.activeElement : null
+  const area = document.createElement('textarea')
+  area.value = text
+  area.setAttribute('readonly', '')
+  area.style.position = 'fixed'
+  area.style.top = '0'
+  area.style.left = '0'
+  area.style.opacity = '0'
+  document.body.appendChild(area)
+  area.select()
+  let ok = false
+  try {
+    // 대체 API 가 없어 사용한다 (보안 컨텍스트가 아닌 페이지에서 클립보드에 쓰는 유일한 방법)
+    ok = document.execCommand('copy')
+  } catch {
+    ok = false
+  }
+  document.body.removeChild(area)
+  active?.focus()
+  return ok
 }
 
 const KIND_LABELS: Record<string, string> = {
