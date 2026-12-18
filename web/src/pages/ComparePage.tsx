@@ -5,6 +5,7 @@ import ChangeTable from '../components/ChangeTable'
 import DbForm from '../components/DbForm'
 import ScriptView from '../components/ScriptView'
 import { formatNumber } from '../utils/format'
+import { copyText } from '../utils/script'
 import { DEFAULT_PORT, loadSettings, saveSettings, type SavedSettings } from '../utils/storage'
 import styles from './ComparePage.module.css'
 
@@ -183,14 +184,7 @@ function ResultView({ run, tablespaces, onTablespacesChange, onScriptChange }: R
     URL.revokeObjectURL(url)
   }
 
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(result.script)
-      setNotice('복사되었습니다')
-    } catch {
-      setNotice('복사하지 못했습니다. 다운로드를 이용하십시오')
-    }
-  }
+  const copy = async () => setNotice((await copyText(result.script)) ? '복사되었습니다' : '복사하지 못했습니다. 다운로드를 이용하십시오')
 
   return (
     <div className={styles.done}>
