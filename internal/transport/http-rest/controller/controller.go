@@ -225,8 +225,8 @@ func (c *Controller) HandleTransform(ctx *gin.Context) {
 // 비교/추출에 쓰는 카탈로그 조회 쿼리 (쿼리 가이드 화면)
 func (c *Controller) HandleQueries(ctx *gin.Context) {
 	dbType := ctx.Param("type")
-	if dbType != "maria" && dbType != "oracle" && dbType != "postgres" {
-		ctx.Error(httperr.BADREQUEST.Add(nil, response.INVAILD_DATA.Add("DB 종류는 maria, oracle, postgres 중 하나여야 합니다")))
+	if dbType != "maria" && dbType != "oracle" && dbType != "postgres" && dbType != "tibero" {
+		ctx.Error(httperr.BADREQUEST.Add(nil, response.INVAILD_DATA.Add("DB 종류는 maria, oracle, postgres, tibero 중 하나여야 합니다")))
 		return
 	}
 	qs, err := c.ApiService.Queries(dbType)

@@ -14,14 +14,14 @@ type LoginRequest struct {
 }
 
 type DatabaseRequest struct {
-	Type        string `json:"type"` // maria, oracle, postgres
+	Type        string `json:"type"` // maria, oracle, postgres, tibero
 	Host        string `json:"host"`
 	Port        int    `json:"port"`
 	User        string `json:"user"`
 	Password    string `json:"password"`
-	Name        string `json:"name"`        // maria, postgres: database
+	Name        string `json:"name"`        // maria, postgres, tibero: database
 	ServiceName string `json:"serviceName"` // oracle
-	Schema      string `json:"schema"`      // oracle: 비우면 USER, postgres: 비우면 public
+	Schema      string `json:"schema"`      // oracle, tibero: 비우면 USER, postgres: 비우면 public
 }
 
 type ConnectionTestRequest struct {
@@ -68,7 +68,7 @@ func (r DatabaseRequest) ToConfig(label string) (config.DatabaseConfig, error) {
 	cfg.Normalize()
 
 	switch {
-	case cfg.Type != "maria" && cfg.Type != "oracle" && cfg.Type != "postgres":
+	case cfg.Type != "maria" && cfg.Type != "oracle" && cfg.Type != "postgres" && cfg.Type != "tibero":
 		return cfg, errors.New(label + ": DB 종류를 선택하십시오")
 	case cfg.Host == "":
 		return cfg, errors.New(label + ": 호스트를 입력하십시오")
@@ -112,7 +112,7 @@ type ExtractRequest struct {
 }
 
 type TransformRequest struct {
-	DBType string `json:"dbType"` // maria, oracle
+	DBType string `json:"dbType"` // maria, oracle, tibero
 	Script string `json:"script"`
 	Schema string `json:"schema"` // 비우면 바꾸지 않음
 	TablespaceRequest
@@ -120,7 +120,7 @@ type TransformRequest struct {
 
 func (r TransformRequest) ToOptions() (transformservice.Options, error) {
 	opt := transformservice.Options{DBType: strings.ToLower(strings.TrimSpace(r.DBType))}
-	if opt.DBType != "maria" && opt.DBType != "oracle" {
+	if opt.DBType != "maria" && opt.DBType != "oracle" && opt.DBType != "tibero" {
 		return opt, errors.New("DB 종류를 선택하십시오")
 	}
 	if strings.TrimSpace(r.Script) == "" {
@@ -130,11 +130,11 @@ func (r TransformRequest) ToOptions() (transformservice.Options, error) {
 	if err != nil {
 		return opt, err
 	}
-	if opt.DBType == "oracle" {
+	if opt.DBType != "maria" {
 		opt.Tablespaces = ts
 	}
 	if opt.Schema, err = config.NormalizeSchema(opt.DBType, r.Schema); err != nil {
-		return opt, errors.New("스키마 이름은 영문자, 숫자, _, $ 만 사용할 수 있습니다 (Oracle 은 영문자로 시작, # 허용)")
+		return opt, errors.New("스키마 이름은 영문자, 숫자, _, $ 만 사용할 수 있습니다 (Oracle, Tibero 는 영문자로 시작, # 허용)")
 	}
 	if opt.Tablespaces.Empty() && opt.Schema == "" {
 		return opt, errors.New("테이블스페이스나 스키마 중 하나 이상 입력하십시오")

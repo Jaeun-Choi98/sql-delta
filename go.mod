@@ -4,6 +4,7 @@ go 1.24.0
 
 require (
 	github.com/Jaeun-Choi98/modules/logger v1.0.0
+	github.com/alexbrainman/odbc v0.0.0-20250601004241-49e6b2bc0cf0
 	github.com/gin-gonic/gin v1.10.1
 	github.com/go-ini/ini v1.67.0
 	github.com/go-sql-driver/mysql v1.7.1

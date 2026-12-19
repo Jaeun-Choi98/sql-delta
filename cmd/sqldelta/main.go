@@ -1,10 +1,10 @@
-// sqldelta: 두 DB 스키마(maria-maria, oracle-oracle, postgres-postgres)를 비교해 타겟을 소스와 같게 만드는 DDL 스크립트를 생성한다.
+// sqldelta: 두 DB 스키마(maria-maria, oracle-oracle, postgres-postgres, tibero-tibero)를 비교해 타겟을 소스와 같게 만드는 DDL 스크립트를 생성한다.
 //
 //	sqldelta -config env.ini [-out output/sync.sql]                        비교 ([SOURCE] → [TARGET])
 //	sqldelta -mode extract -config env.ini [-out ...] [변환 옵션]           [SOURCE] 스키마 DDL 추출
 //	sqldelta -mode transform -type oracle -in a.sql [-out b.sql] 변환 옵션  스크립트 변환
 //
-// 변환 옵션: -table-ts, -index-ts (oracle), -schema
+// 변환 옵션: -table-ts, -index-ts (oracle, tibero), -schema
 package main
 
 import (
@@ -20,6 +20,7 @@ import (
 	"syscall"
 
 	"sqldelta/internal/config"
+	"sqldelta/internal/db/db-handler/tibero"
 	diffservice "sqldelta/internal/service/diff-service"
 	transformservice "sqldelta/internal/service/transform-service"
 
@@ -40,10 +41,10 @@ func run() int {
 	flag.StringVar(&f.cfgPath, "config", "env.ini", "설정 파일 경로 (compare, extract)")
 	flag.StringVar(&f.outPath, "out", "", "출력 스크립트 경로 (기본: compare/extract 는 [OUTPUT] DIR 아래, transform 은 <입력>.transformed.sql)")
 	flag.StringVar(&f.inPath, "in", "", "transform: 입력 스크립트 경로")
-	flag.StringVar(&f.dbType, "type", "", "transform: maria 또는 oracle")
-	flag.StringVar(&f.schema, "schema", "", "extract/transform: DDL 대상 이름에 붙일 스키마(oracle)/데이터베이스(maria)")
-	flag.StringVar(&f.tableTS, "table-ts", "", "extract/transform: 테이블 TABLESPACE (oracle)")
-	flag.StringVar(&f.indexTS, "index-ts", "", "extract/transform: 인덱스 TABLESPACE (oracle)")
+	flag.StringVar(&f.dbType, "type", "", "transform: maria, oracle, tibero")
+	flag.StringVar(&f.schema, "schema", "", "extract/transform: DDL 대상 이름에 붙일 스키마(oracle, tibero)/데이터베이스(maria)")
+	flag.StringVar(&f.tableTS, "table-ts", "", "extract/transform: 테이블 TABLESPACE (oracle, tibero)")
+	flag.StringVar(&f.indexTS, "index-ts", "", "extract/transform: 인덱스 TABLESPACE (oracle, tibero)")
 	flag.Parse()
 
 	switch f.mode {
@@ -88,6 +89,8 @@ func runWithConfig(f flags) int {
 	if levelErr != nil {
 		logger.Warnf("[Main] %v, fallback to %s", levelErr, level)
 	}
+
+	tibero.Configure(cfg.Tibero)
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -184,8 +187,8 @@ func runTransform(f flags) error {
 
 func transformOptions(dbType string, f flags) (transformservice.Options, error) {
 	dbType = strings.ToLower(strings.TrimSpace(dbType))
-	if dbType != "maria" && dbType != "oracle" {
-		return transformservice.Options{}, fmt.Errorf("-type must be maria or oracle, got %q", dbType)
+	if dbType != "maria" && dbType != "oracle" && dbType != "tibero" {
+		return transformservice.Options{}, fmt.Errorf("-type must be maria, oracle or tibero, got %q", dbType)
 	}
 	ts := config.Tablespaces{Table: f.tableTS, Index: f.indexTS}.Normalize()
 	if err := ts.Validate(); err != nil {

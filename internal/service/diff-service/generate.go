@@ -61,6 +61,8 @@ func newDialect(t entity.DBType, ts config.Tablespaces) dialect {
 	switch t {
 	case entity.Oracle:
 		return &oracleDialect{ts: ts}
+	case entity.Tibero:
+		return &tiberoDialect{oracleDialect{ts: ts}}
 	case entity.Postgres:
 		return &postgresDialect{}
 	}

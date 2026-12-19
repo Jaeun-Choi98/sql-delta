@@ -45,7 +45,7 @@ func NormalizeSchema(dbType, name string) (string, error) {
 	if name == "" {
 		return "", nil
 	}
-	if strings.EqualFold(dbType, "oracle") {
+	if strings.EqualFold(dbType, "oracle") || strings.EqualFold(dbType, "tibero") {
 		name = strings.ToUpper(name)
 		if !reTablespace.MatchString(name) {
 			return "", fmt.Errorf("schema %q is not a valid name", name)

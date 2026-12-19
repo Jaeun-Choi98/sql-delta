@@ -1,11 +1,11 @@
 # sqldelta
 
-MariaDB/Oracle/PostgreSQL 스키마 DDL 도구입니다. 같은 종류의 DB끼리만 다룹니다 (예: MariaDB ↔ MariaDB).
+MariaDB/Oracle/PostgreSQL/Tibero 스키마 DDL 도구입니다. 같은 종류의 DB끼리만 다룹니다 (예: MariaDB ↔ MariaDB).
 
 - **비교**: 타겟(TARGET)을 기준(SOURCE)과 같게 만드는 동기화 스크립트 생성
 - **쿼리**: 비교·추출에 쓰는 카탈로그 조회 쿼리 가이드 (`cmd/server/QUERIES.md`와 같은 내용)
 - **추출**: 한 스키마의 객체를 생성 순서대로 DDL 로 추출 (스키마 접두어, 테이블스페이스 없는 순수 이름)
-- **스크립트 변환**: DDL 스크립트에 테이블/인덱스 테이블스페이스(Oracle)와 스키마 식별자를 넣기 (MariaDB, Oracle)
+- **스크립트 변환**: DDL 스크립트에 테이블/인덱스 테이블스페이스(Oracle, Tibero)와 스키마 식별자를 넣기 (MariaDB, Oracle, Tibero)
 
 웹 서버 `cmd/server`(화면 상단 메뉴)와 CLI `cmd/sqldelta`(`-mode`) 양쪽에서 쓸 수 있습니다.
 
@@ -13,8 +13,9 @@ MariaDB/Oracle/PostgreSQL 스키마 DDL 도구입니다. 같은 종류의 DB끼�
 
 - Go 1.24 이상
 - Node.js 20 이상 (웹 화면을 다시 빌드할 때만. 빌드 결과물은 `cmd/server/build/`에 포함되어 있음)
-- 비교 대상 DB: MariaDB 10.3 이상, Oracle 12c 이상, PostgreSQL 12 이상
+- 비교 대상 DB: MariaDB 10.3 이상, Oracle 12c 이상, PostgreSQL 12 이상, Tibero 7
 - Oracle Instant Client는 필요 없습니다 (순수 Go 드라이버 go-ora 사용)
+- Tibero를 쓰는 장비에만 Tibero ODBC 드라이버가 필요합니다 (리눅스는 unixODBC도). 쓰지 않으면 없어도 실행됩니다. 아래 "Tibero 접속" 참고
 
 ## 빌드
 
@@ -24,6 +25,34 @@ MariaDB/Oracle/PostgreSQL 스키마 DDL 도구입니다. 같은 종류의 DB끼�
 go build -o sqldelta-server ./cmd/server   # 웹 서버
 go build -o sqldelta ./cmd/sqldelta        # CLI
 ```
+
+### Tibero 접속
+
+Tibero는 ODBC로만 접속할 수 있어, ODBC를 쓰는 부분을 별도 실행 파일 `sqldelta-tibero`로 나눴습니다.
+웹 서버와 CLI는 ODBC를 포함하지 않으므로 ODBC 드라이버나 unixODBC가 없는 장비에서도 실행됩니다.
+
+1. 접속 프로그램을 빌드해 웹 서버/CLI 실행 파일과 **같은 폴더**에 둡니다.
+   ```sh
+   # Windows 용 (다른 OS 에서도 빌드 가능)
+   GOOS=windows GOARCH=amd64 go build -tags tibero -o sqldelta-tibero.exe ./cmd/sqldelta-tibero
+   # 리눅스용: 리눅스에서 빌드 (gcc, unixodbc-dev 필요. 실행할 장비보다 새로운 배포판에서 빌드하면 glibc 버전 오류가 날 수 있음)
+   go build -tags tibero -o sqldelta-tibero ./cmd/sqldelta-tibero
+   ```
+2. Tibero ODBC 드라이버를 설치합니다. 리눅스는 unixODBC를 설치하고 `odbcinst.ini`에 드라이버를 등록합니다.
+   ```ini
+   [Tibero 7 ODBC Driver]
+   Driver = /home/tibero7/client/lib/libtbodbc.so
+   ```
+3. `env.ini`에서 켜고 다시 시작합니다. 끄려면 `0`으로 바꿉니다.
+   ```ini
+   [TIBERO]
+   ENABLE = 1
+   ```
+
+드라이버 이름이 다르거나 DSN을 쓰려면 `CONNECTION`을 지정합니다. `;`가 들어가므로 전체를 백틱으로 감쌉니다.
+예: ``CONNECTION = `DSN=Tibero7;UID=%USER%;PWD=%PASSWORD%` `` (이때 화면의 호스트, 포트, 데이터베이스는 쓰이지 않습니다)
+
+한글이 깨진다는 오류가 나면 환경변수 `TB_NLS_LANG`을 확인합니다 (지정하지 않으면 `UTF8`로 실행).
 
 ### 로그인 계정
 
@@ -116,6 +145,11 @@ Oracle 비교 결과 화면에서는 테이블/인덱스 테이블스페이스�
   ```
   `ALTER TYPE ... ADD VALUE`로 추가한 ENUM 값은 같은 트랜잭션에서 쓸 수 없으므로 `--single-transaction`은 쓰지 마십시오.
 
+- Tibero: tbSQL로 실행합니다. PSM 블록은 `/`로 끝납니다.
+  ```sh
+  tbsql <user>/<password>@<dsn> @output/sync_xxx.sql
+  ```
+
 타겟에만 있는 객체의 DROP 문은 기본적으로 주석으로 출력됩니다. 검토한 뒤 주석을 해제해서 실행하십시오.
 실행문으로 받으려면 `[OUTPUT] DROP_MODE = execute`로 설정합니다.
 
@@ -127,7 +161,7 @@ Oracle 비교 결과 화면에서는 테이블/인덱스 테이블스페이스�
 - 컬럼 타입이 바뀌면 그 컬럼을 쓰는 뷰를 지웠다가 다시 만듭니다. 뷰에 준 권한과 코멘트는 다시 지정해야 합니다.
 - ENUM은 값 추가만 변환합니다. 값 삭제와 순서 변경, 도메인/복합 타입 변경은 주의로 표시합니다.
 
-### Oracle 테이블스페이스
+### Oracle, Tibero 테이블스페이스
 
 `[OUTPUT] TABLE_TABLESPACE`, `INDEX_TABLESPACE`를 지정하면 **새로 만드는 객체에만** `TABLESPACE` 절을 붙입니다.
 비워 두면 생략되어 타겟 계정의 기본 테이블스페이스에 만들어집니다. 기존 객체를 옮기는 `MOVE`/`REBUILD`는 생성하지 않습니다.
@@ -140,10 +174,10 @@ Oracle 비교 결과 화면에서는 테이블/인덱스 테이블스페이스�
 ## 추출
 
 추출 대상은 비교 대상과 같습니다: 테이블(파티션 포함), 컬럼, 제약조건, 인덱스, 시퀀스, 뷰, 함수, 프로시저, 트리거,
-MariaDB 이벤트, Oracle 패키지/잡, PostgreSQL 타입/도메인/구체화된 뷰. 객체 이름에는 스키마와 `TABLESPACE`를 붙이지 않으며, 뷰·프로시저 본문 안의 자기 스키마 접두어도 지웁니다.
+MariaDB 이벤트, Oracle/Tibero 패키지/잡, PostgreSQL 타입/도메인/구체화된 뷰. 객체 이름에는 스키마와 `TABLESPACE`를 붙이지 않으며, 뷰·프로시저 본문 안의 자기 스키마 접두어도 지웁니다.
 
-- 웹: "추출" 메뉴에서 접속 정보를 입력하고 "추출". 결과 화면에서 테이블스페이스/스키마를 입력하고 "적용"하면 스크립트 변환을 거친 결과를 받을 수 있습니다 (MariaDB, Oracle).
-- CLI: `env.ini`의 `[SOURCE]`를 추출합니다. 변환 옵션을 함께 줄 수 있습니다 (MariaDB, Oracle).
+- 웹: "추출" 메뉴에서 접속 정보를 입력하고 "추출". 결과 화면에서 테이블스페이스/스키마를 입력하고 "적용"하면 스크립트 변환을 거친 결과를 받을 수 있습니다 (MariaDB, Oracle, Tibero).
+- CLI: `env.ini`의 `[SOURCE]`를 추출합니다. 변환 옵션을 함께 줄 수 있습니다 (MariaDB, Oracle, Tibero).
   ```sh
   ./sqldelta -mode extract -config env.ini [-out output/app.sql] [-schema DST] [-table-ts APP_DATA] [-index-ts APP_IDX]
   ```
@@ -163,7 +197,7 @@ MariaDB 이벤트, Oracle 패키지/잡, PostgreSQL 타입/도메인/구체화�
 - 입력은 최대 32MB입니다.
 
 ```sh
-./sqldelta -mode transform -type oracle -in app.sql [-out app_dst.sql] [-schema DST] [-table-ts APP_DATA] [-index-ts APP_IDX]
+./sqldelta -mode transform -type oracle|tibero -in app.sql [-out app_dst.sql] [-schema DST] [-table-ts APP_DATA] [-index-ts APP_IDX]
 ```
 
 `-out`을 생략하면 `<입력 파일>.transformed.sql`로 저장합니다.
@@ -175,13 +209,14 @@ MariaDB 이벤트, Oracle 패키지/잡, PostgreSQL 타입/도메인/구체화�
 - MariaDB: `internal/db/db-handler/maria/queries/` (`information_schema`, `SHOW CREATE`)
 - Oracle: `internal/db/db-handler/oracle/queries/` (`ALL_*` 딕셔너리 뷰)
 - PostgreSQL: `internal/db/db-handler/postgres/queries/` (`pg_catalog`)
+- Tibero: `internal/db/db-handler/tibero/queries/` (`ALL_*` 정적 뷰)
 
 쿼리 전체를 정리한 가이드는 `cmd/server/QUERIES.md`이고, 웹 화면 상단의 "쿼리" 메뉴에서도 볼 수 있습니다
 (스키마 이름을 입력하면 바인드 자리를 그 값으로 바꿔 보여 주고, 쿼리별로 복사할 수 있습니다).
 `QUERIES.md`는 `.sql` 파일에서 자동으로 만듭니다. `.sql`을 고친 뒤 `go generate ./internal/db/db-handler`를 실행하십시오
 (다시 만들지 않으면 `go test`가 실패합니다). 순서는 `internal/db/db-handler/queries.go`의 `queryOrder`를 따릅니다.
 
-각 파일 머리 주석의 첫 줄은 제목, 나머지 줄은 바인드 안내입니다. 바인드 자리(MariaDB `?`, Oracle `:1`/`:2`, PostgreSQL `$1`)에 스키마 이름(Oracle 은 대문자)을
+각 파일 머리 주석의 첫 줄은 제목, 나머지 줄은 바인드 안내입니다. 바인드 자리(MariaDB `?`, Oracle `:1`/`:2`, PostgreSQL `$1`, Tibero `?`)에 스키마 이름(Oracle, Tibero 는 대문자)을
 넣으면 `mariadb`/`sqlplus`/`psql`에서 그대로 실행해 볼 수 있습니다. `sequence.sql`, `show_create.sql`은 식별자를 `%s` 자리에 넣는 형식입니다.
 쿼리를 고친 뒤에는 다시 빌드해야 반영됩니다.
 

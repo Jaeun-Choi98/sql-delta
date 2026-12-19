@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { errorMessage } from '../api/client'
-import { testConnection, type DbType } from '../api/sqldelta'
+import { isOracleLike, testConnection, type DbType } from '../api/sqldelta'
 import type { SavedDatabase } from '../utils/storage'
 import styles from './DbForm.module.css'
 
@@ -98,7 +98,7 @@ export default function DbForm({ idPrefix, title, description, type, value, pass
             <input
               id={id('schema')}
               value={value.schema}
-              placeholder={type === 'oracle' ? '비우면 계정과 같음' : '비우면 public'}
+              placeholder={isOracleLike(type) ? '비우면 계정과 같음' : '비우면 public'}
               onChange={(e) => set('schema', e.target.value)}
             />
           </div>

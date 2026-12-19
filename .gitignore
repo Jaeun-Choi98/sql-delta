@@ -13,6 +13,7 @@ output/
 # 빌드한 바이너리 (cmd/sqldelta 폴더와 이름이 겹치지 않게 경로를 고정)
 /sqldelta
 /sqldelta-server
+/sqldelta-tibero
 /cmd/server/sqldelta-server
 *.exe
 

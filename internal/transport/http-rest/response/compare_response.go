@@ -7,7 +7,7 @@ import (
 
 type CompareResponse struct {
 	ID          string               `json:"id"`          // 스크립트 재생성(POST /api/compare/:id/script)에 사용
-	DBType      string               `json:"dbType"`      // maria, oracle, postgres
+	DBType      string               `json:"dbType"`      // maria, oracle, postgres, tibero
 	GeneratedAt string               `json:"generatedAt"` // YYYY-MM-DD HH:mm:ss
 	FileName    string               `json:"fileName"`
 	Script      string               `json:"script"`

@@ -20,14 +20,14 @@ type scriptMeta struct {
 // 비교 결과를 실행 가능한 스크립트 텍스트로 만든다. 스크립트 헤더에 넣은 주의 사항도 함께 돌려준다.
 func Render(r *Result, meta scriptMeta) (string, []string) {
 	ts := meta.Tablespaces
-	if r.Source.DBType != entity.Oracle {
+	if !r.Source.DBType.OracleLike() {
 		ts = config.Tablespaces{}
 	}
 	d := newDialect(r.Source.DBType, ts)
 	sections, warnings := buildSections(r, d)
 	warnings = append(append(append([]string{}, r.Source.Warnings...), r.Target.Warnings...), warnings...)
-	if r.Source.DBType != entity.Oracle && !meta.Tablespaces.Empty() {
-		warnings = append(warnings, "TABLESPACE 지정은 Oracle 에서만 사용합니다 (무시함)")
+	if !r.Source.DBType.OracleLike() && !meta.Tablespaces.Empty() {
+		warnings = append(warnings, "TABLESPACE 지정은 Oracle, Tibero 에서만 사용합니다 (무시함)")
 	}
 
 	var b strings.Builder
@@ -128,7 +128,7 @@ type KindCount struct {
 // 요약에 표시할 코드 객체 종류
 func codeKinds(t entity.DBType) []string {
 	switch t {
-	case entity.Oracle:
+	case entity.Oracle, entity.Tibero:
 		return []string{"VIEW", "FUNCTION", "PROCEDURE", "PACKAGE", "PACKAGE BODY", "TRIGGER", "JOB"}
 	case entity.Postgres:
 		return []string{"TYPE", "DOMAIN", "VIEW", "MATERIALIZED VIEW", "FUNCTION", "PROCEDURE", "TRIGGER"}

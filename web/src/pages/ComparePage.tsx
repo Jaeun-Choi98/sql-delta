@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { errorMessage, isAbortError } from '../api/client'
-import { compare, renderScript, type CompareResult, type DbType, type DropMode, type Tablespaces } from '../api/sqldelta'
+import { compare, isOracleLike, renderScript, type CompareResult, type DbType, type DropMode, type Tablespaces } from '../api/sqldelta'
 import ChangeTable from '../components/ChangeTable'
 import DbForm from '../components/DbForm'
 import ScriptView from '../components/ScriptView'
@@ -47,7 +47,7 @@ export default function ComparePage() {
         { ...settings.source, type: settings.type, password: passwords.source },
         { ...settings.target, type: settings.type, password: passwords.target },
         settings.dropMode,
-        settings.type === 'oracle' ? settings.tablespaces : NO_TABLESPACES,
+        isOracleLike(settings.type) ? settings.tablespaces : NO_TABLESPACES,
         controller.signal,
       )
       setRun({ status: 'done', result })
@@ -75,6 +75,7 @@ export default function ComparePage() {
               <option value="maria">MariaDB</option>
               <option value="oracle">Oracle</option>
               <option value="postgres">PostgreSQL</option>
+              <option value="tibero">Tibero</option>
             </select>
           </div>
           <div className={styles.option}>
@@ -212,7 +213,7 @@ function ResultView({ run, tablespaces, onTablespacesChange, onScriptChange }: R
         </div>
       )}
 
-      {result.dbType === 'oracle' && result.changes.length > 0 && (
+      {isOracleLike(result.dbType) && result.changes.length > 0 && (
         <TablespaceForm
           compareId={result.id}
           value={tablespaces}

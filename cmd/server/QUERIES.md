@@ -1,6 +1,6 @@
 # 카탈로그 조회 쿼리
 
-> 이 파일은 `internal/db/db-handler/{maria,oracle,postgres}/queries/*.sql` 에서 자동으로 만듭니다. 직접 고치지 마십시오.
+> 이 파일은 `internal/db/db-handler/{maria,oracle,postgres,tibero}/queries/*.sql` 에서 자동으로 만듭니다. 직접 고치지 마십시오.
 > 쿼리나 설명을 바꾸려면 .sql 파일을 고친 뒤 `go generate ./internal/db/db-handler` 를 실행합니다.
 
 비교와 추출은 아래 쿼리로 스키마 정보를 읽습니다. 쿼리는 서버/CLI 바이너리에 포함되어 있고,
@@ -11,6 +11,7 @@
 - MariaDB: `?` 자리에 데이터베이스 이름을 문자열로 넣습니다. 예: `WHERE TABLE_SCHEMA = 'app'`
 - Oracle: `:1`, `:2` 자리에 스키마(OWNER) 이름을 **대문자** 문자열로 넣습니다. 예: `WHERE OWNER = 'APP'`
   `ALL_*` 뷰는 접속한 계정이 접근할 수 있는 객체만 보여 주므로, 도구와 같은 계정으로 실행해야 같은 결과가 나옵니다.
+- Tibero: `?` 자리에 스키마(OWNER) 이름을 **대문자** 문자열로 넣습니다. 예: `WHERE OWNER = 'APP'`
 - PostgreSQL: `$1` 자리에 스키마 이름을 문자열로 넣습니다. 예: `WHERE n.nspname = 'public'`
   먼저 `SET search_path TO 스키마;` 를 실행해야 정의에 나오는 자기 스키마 이름이 도구와 같이 생략됩니다.
 - `%s` 가 있는 쿼리는 식별자를 넣는 형식입니다. 각 쿼리의 안내를 따라 값을 바꿔 넣습니다.
@@ -606,4 +607,213 @@ SELECT '행 보안 정책(RLS)', c.relname || '.' || pol.polname
   JOIN pg_namespace n ON n.oid = c.relnamespace
  WHERE n.nspname = $1
  ORDER BY 1, 2;
+```
+
+## Tibero
+
+### 1. 테이블 목록과 코멘트 (materialized view, 휴지통 제외)
+
+`tables.sql`  
+바인드: ? = 스키마(OWNER) 이름, 대문자
+
+```sql
+SELECT t.TABLE_NAME, t.TEMPORARY, c.COMMENTS
+  FROM ALL_TABLES t
+  LEFT JOIN ALL_TAB_COMMENTS c ON c.OWNER = t.OWNER AND c.TABLE_NAME = t.TABLE_NAME
+ WHERE t.OWNER = ? AND t.DROPPED = 'NO'
+   AND (t.IOT_TYPE IS NULL OR t.IOT_TYPE = 'IOT')
+   AND NOT EXISTS (SELECT 1 FROM ALL_MVIEWS m WHERE m.OWNER = t.OWNER AND m.MVIEW_NAME = t.TABLE_NAME);
+```
+
+### 2. 컬럼 정의 (타입, 길이, NULL, 기본값, 가상 컬럼)
+
+`columns.sql`  
+바인드: ? = 스키마(OWNER) 이름, 대문자
+
+```sql
+SELECT TABLE_NAME, COLUMN_NAME, DATA_TYPE, DATA_LENGTH, DATA_PRECISION, DATA_SCALE,
+       CHAR_LENGTH, CHAR_USED, NULLABLE, DATA_DEFAULT, VIRTUAL_COLUMN, HIDDEN_COLUMN
+  FROM ALL_TAB_COLS
+ WHERE OWNER = ?
+ ORDER BY TABLE_NAME, COLUMN_ID;
+```
+
+### 3. 컬럼 코멘트
+
+`column_comments.sql`  
+바인드: ? = 스키마(OWNER) 이름, 대문자
+
+```sql
+SELECT TABLE_NAME, COLUMN_NAME, COMMENTS FROM ALL_COL_COMMENTS
+ WHERE OWNER = ? AND COMMENTS IS NOT NULL;
+```
+
+### 4. IDENTITY 컬럼과 내부 시퀀스 (Tibero 7 FS02 이상)
+
+`identity_columns.sql`  
+바인드: ? = 스키마(OWNER) 이름, 대문자
+
+```sql
+SELECT TABLE_NAME, COLUMN_NAME, GENERATION_TYPE, SEQUENCE_NAME FROM ALL_TAB_IDENTITY_COLS WHERE OWNER = ?;
+```
+
+### 5. PK/UNIQUE/CHECK/FK 제약 (NOT NULL 은 컬럼 속성으로 비교)
+
+`constraints.sql`  
+바인드: ? = 스키마(OWNER) 이름, 대문자
+
+```sql
+SELECT TABLE_NAME, CONSTRAINT_NAME, CONSTRAINT_TYPE, SEARCH_CONDITION, DELETE_RULE, GENERATED
+  FROM ALL_CONSTRAINTS
+ WHERE OWNER = ? AND CONSTRAINT_TYPE IN ('P', 'U', 'R', 'C') AND CON_TYPE <> 'NOT NULL'
+ ORDER BY TABLE_NAME, CONSTRAINT_NAME;
+```
+
+### 6. 제약조건 컬럼 순서
+
+`constraint_columns.sql`  
+바인드: ? = 스키마(OWNER) 이름, 대문자
+
+```sql
+SELECT CONSTRAINT_NAME, COLUMN_NAME FROM ALL_CONS_COLUMNS
+ WHERE OWNER = ? ORDER BY CONSTRAINT_NAME, POSITION;
+```
+
+### 7. 외래키가 참조하는 테이블/컬럼
+
+`foreign_key_refs.sql`  
+바인드: ? = 스키마(OWNER) 이름, 대문자
+
+```sql
+SELECT c.CONSTRAINT_NAME, r.OWNER, r.TABLE_NAME, rc.COLUMN_NAME
+  FROM ALL_CONSTRAINTS c
+  JOIN ALL_CONSTRAINTS r ON r.OWNER = c.R_OWNER AND r.CONSTRAINT_NAME = c.R_CONSTRAINT_NAME
+  JOIN ALL_CONS_COLUMNS rc ON rc.OWNER = r.OWNER AND rc.CONSTRAINT_NAME = r.CONSTRAINT_NAME
+ WHERE c.OWNER = ? AND c.CONSTRAINT_TYPE = 'R'
+ ORDER BY c.CONSTRAINT_NAME, rc.POSITION;
+```
+
+### 8. 인덱스 목록 (종류, UNIQUE, LOCAL 파티션 여부)
+
+`indexes.sql`  
+바인드: ? (2개) = 스키마(OWNER) 이름, 대문자
+
+```sql
+SELECT i.TABLE_NAME, i.INDEX_NAME, i.INDEX_TYPE, i.UNIQUENESS, i.GENERATED_BY_SYSTEM, p.LOCALITY
+  FROM ALL_INDEXES i
+  LEFT JOIN ALL_PART_INDEXES p ON p.OWNER = i.OWNER AND p.INDEX_NAME = i.INDEX_NAME
+ WHERE i.OWNER = ? AND i.TABLE_OWNER = ? AND i.INDEX_TYPE <> 'LOB'
+ ORDER BY i.TABLE_NAME, i.INDEX_NAME;
+```
+
+### 9. 인덱스 컬럼 순서, 정렬, 함수 기반 인덱스 식
+
+`index_columns.sql`  
+바인드: ? = 스키마(OWNER) 이름, 대문자
+
+```sql
+SELECT ic.INDEX_NAME, ic.COLUMN_NAME, ic.DESCEND, ie.COLUMN_EXPRESSION
+  FROM ALL_IND_COLUMNS ic
+  LEFT JOIN ALL_IND_EXPRESSIONS ie
+    ON ie.INDEX_OWNER = ic.INDEX_OWNER AND ie.INDEX_NAME = ic.INDEX_NAME
+   AND ie.COLUMN_POSITION = ic.COLUMN_POSITION
+ WHERE ic.INDEX_OWNER = ?
+ ORDER BY ic.INDEX_NAME, ic.COLUMN_POSITION;
+```
+
+### 10. PK/UNIQUE 제약이 쓰는 인덱스
+
+`constraint_indexes.sql`  
+바인드: ? = 스키마(OWNER) 이름, 대문자
+
+```sql
+SELECT INDEX_NAME, TABLE_NAME, CONSTRAINT_NAME, CONSTRAINT_TYPE FROM ALL_CONSTRAINTS
+ WHERE OWNER = ? AND CONSTRAINT_TYPE IN ('P', 'U') AND INDEX_NAME IS NOT NULL;
+```
+
+### 11. 파티션 방식, 서브파티션 방식, INTERVAL
+
+`partition_tables.sql`  
+바인드: ? = 스키마(OWNER) 이름, 대문자
+
+```sql
+SELECT TABLE_NAME, PARTITIONING_TYPE, SUBPARTITIONING_TYPE, INTERVAL
+  FROM ALL_PART_TABLES WHERE OWNER = ?;
+```
+
+### 12. 파티션 키 컬럼
+
+`partition_keys.sql`  
+바인드: ? = 스키마(OWNER) 이름, 대문자
+
+```sql
+SELECT NAME, COLUMN_NAME FROM ALL_PART_KEY_COLUMNS
+ WHERE OWNER = ? AND OBJECT_TYPE = 'TABLE' ORDER BY NAME, COLUMN_POSITION;
+```
+
+### 13. 파티션별 경계값 (INTERVAL 로 자동 생성된 파티션 포함)
+
+`partitions.sql`  
+바인드: ? = 스키마(OWNER) 이름, 대문자
+
+```sql
+SELECT TABLE_NAME, PARTITION_NAME, BOUND
+  FROM ALL_TBL_PARTITIONS WHERE OWNER = ?
+ ORDER BY TABLE_NAME, PARTITION_NO;
+```
+
+### 14. 시퀀스 (LAST_NUMBER 를 시작값으로 사용. IDENTITY 내부 시퀀스는 identity_columns 결과로 제외)
+
+`sequences.sql`  
+바인드: ? = 스키마(OWNER) 이름, 대문자
+
+```sql
+SELECT SEQUENCE_NAME, TO_CHAR(MIN_VALUE), TO_CHAR(MAX_VALUE), TO_CHAR(INCREMENT_BY),
+       CYCLE_FLAG, TO_CHAR(CACHE_SIZE), TO_CHAR(LAST_NUMBER)
+  FROM ALL_SEQUENCES
+ WHERE SEQUENCE_OWNER = ?;
+```
+
+### 15. 뷰 쿼리
+
+`views.sql`  
+바인드: ? = 스키마(OWNER) 이름, 대문자
+
+```sql
+SELECT VIEW_NAME, TEXT FROM ALL_VIEWS WHERE OWNER = ?;
+```
+
+### 16. 뷰 컬럼 목록
+
+`view_columns.sql`  
+바인드: ? = 스키마(OWNER) 이름, 대문자
+
+```sql
+SELECT c.TABLE_NAME, c.COLUMN_NAME
+  FROM ALL_TAB_COLUMNS c
+  JOIN ALL_VIEWS v ON v.OWNER = c.OWNER AND v.VIEW_NAME = c.TABLE_NAME
+ WHERE c.OWNER = ? ORDER BY c.TABLE_NAME, c.COLUMN_ID;
+```
+
+### 17. 프로시저/함수/패키지/트리거 본문
+
+`source.sql`  
+바인드: ? = 스키마(OWNER) 이름, 대문자
+
+```sql
+SELECT TYPE, NAME, TEXT FROM ALL_SOURCE
+ WHERE OWNER = ? AND TYPE IN ('PROCEDURE', 'FUNCTION', 'PACKAGE', 'PACKAGE BODY', 'TRIGGER')
+   AND NAME NOT LIKE 'BIN$%'
+ ORDER BY TYPE, NAME, LINE;
+```
+
+### 18. DBMS_SCHEDULER 잡
+
+`jobs.sql`  
+바인드: ? = 스키마(OWNER) 이름, 대문자
+
+```sql
+SELECT JOB_NAME, JOB_TYPE, JOB_ACTION, REPEAT_INTERVAL, ENABLED, COMMENTS,
+       PROGRAM_NAME, SCHEDULE_NAME, NUMBER_OF_ARGUMENTS
+  FROM ALL_SCHEDULER_JOBS WHERE OWNER = ?;
 ```

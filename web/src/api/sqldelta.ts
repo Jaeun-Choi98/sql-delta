@@ -1,7 +1,12 @@
 import { request } from './client'
 
-export type DbType = 'maria' | 'oracle' | 'postgres'
+export type DbType = 'maria' | 'oracle' | 'postgres' | 'tibero'
 export type TransformDbType = Exclude<DbType, 'postgres'> // 스크립트 변환이 지원하는 종류
+
+// Oracle 문법을 쓰는 종류 (TABLESPACE, 대문자 스키마)
+export function isOracleLike(type: DbType): boolean {
+  return type === 'oracle' || type === 'tibero'
+}
 export type DropMode = 'comment' | 'execute'
 
 // 백엔드 request.DatabaseRequest
@@ -11,9 +16,9 @@ export interface DatabaseInput {
   port: number
   user: string
   password: string
-  name: string // maria, postgres: database
+  name: string // maria, postgres, tibero: database
   serviceName: string // oracle
-  schema: string // oracle: 비우면 USER, postgres: 비우면 public
+  schema: string // oracle, tibero: 비우면 USER, postgres: 비우면 public
 }
 
 export type ChangeAction = 'create' | 'alter' | 'drop'
@@ -27,7 +32,7 @@ export interface Change {
   detail?: string
 }
 
-// 백엔드 request.TablespaceRequest. 비우면 TABLESPACE 절을 생략한다 (oracle 만 사용)
+// 백엔드 request.TablespaceRequest. 비우면 TABLESPACE 절을 생략한다 (oracle, tibero 만 사용)
 export interface Tablespaces {
   tableTablespace: string
   indexTablespace: string

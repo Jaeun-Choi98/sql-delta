@@ -2,6 +2,7 @@ package container
 
 import (
 	"sqldelta/internal/config"
+	"sqldelta/internal/db/db-handler/tibero"
 	"sqldelta/internal/infra/cache"
 	"sqldelta/internal/service"
 	apiservice "sqldelta/internal/service/api-service"
@@ -25,6 +26,8 @@ func NewContainer(config *config.Configuration) error {
 	if container != nil {
 		return nil
 	}
+
+	tibero.Configure(config.Tibero)
 
 	cache := cache.NewCache()
 	apiService := apiservice.NewAPIService(cache)

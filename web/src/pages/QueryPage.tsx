@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { errorMessage, isAbortError } from '../api/client'
-import { queries, type CatalogQuery, type DbType } from '../api/sqldelta'
+import { isOracleLike, queries, type CatalogQuery, type DbType } from '../api/sqldelta'
 import ScriptView from '../components/ScriptView'
 import { copyText, SCHEMA_PATTERN, SCHEMA_TITLE } from '../utils/script'
 import { loadValue, parseDbType, saveValue } from '../utils/storage'
@@ -18,14 +18,14 @@ function load(): Saved {
   return { type: parseDbType(v.type), schema: typeof v.schema === 'string' ? v.schema : '' }
 }
 
-const BIND: Record<DbType, string> = { maria: '?', oracle: ':1', postgres: '$1' }
+const BIND: Record<DbType, string> = { maria: '?', oracle: ':1', postgres: '$1', tibero: '?' }
 
 type LoadState =
   | { status: 'loading' }
   | { status: 'error'; message: string }
   | { status: 'done'; items: CatalogQuery[] }
 
-// 바인드 자리에 스키마 이름을 문자열로 넣는다. (maria ?, oracle :1 :2, postgres $1 / oracle 은 대문자)
+// 바인드 자리에 스키마 이름을 문자열로 넣는다. (maria ?, oracle :1 :2, postgres $1, tibero ? / oracle, tibero 는 대문자)
 function bind(sql: string, type: DbType, schema: string): string {
   if (type === 'maria') {
     return sql.replace(/\?/g, () => `'${schema}'`)
@@ -33,7 +33,7 @@ function bind(sql: string, type: DbType, schema: string): string {
   if (type === 'postgres') {
     return sql.replace(/\$\d+\b/g, () => `'${schema}'`)
   }
-  return sql.replace(/:\d+\b/g, `'${schema.toUpperCase()}'`)
+  return sql.replace(/:\d+\b|\?/g, () => `'${schema.toUpperCase()}'`)
 }
 
 export default function QueryPage() {
@@ -71,7 +71,7 @@ export default function QueryPage() {
         <h1 className={styles.title}>카탈로그 조회 쿼리</h1>
         <p className="muted">
           비교와 추출이 스키마 정보를 읽을 때 쓰는 쿼리입니다. 스키마 이름을 입력하면 바인드 자리를 그 값으로 바꿔 보여 줍니다.
-          {saved.type === 'oracle' && ' Oracle ALL_* 뷰는 접속한 계정이 접근할 수 있는 객체만 보여 주므로 도구와 같은 계정으로 실행하십시오.'}
+          {isOracleLike(saved.type) && ' ALL_* 뷰는 접속한 계정이 접근할 수 있는 객체만 보여 주므로 도구와 같은 계정으로 실행하십시오.'}
           {saved.type === 'postgres' && ' 먼저 SET search_path TO 스키마; 를 실행해야 정의에서 자기 스키마 이름이 도구와 같이 생략됩니다.'}
         </p>
       </div>
@@ -87,6 +87,7 @@ export default function QueryPage() {
             <option value="maria">MariaDB</option>
             <option value="oracle">Oracle</option>
             <option value="postgres">PostgreSQL</option>
+            <option value="tibero">Tibero</option>
           </select>
         </div>
         <div className={styles.option}>

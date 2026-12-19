@@ -40,8 +40,11 @@ type transformer struct {
 // 해석하지 못한 문장은 그대로 둔다.
 func Transform(script string, opt Options) (*Result, error) {
 	opt.DBType = strings.ToLower(strings.TrimSpace(opt.DBType))
+	if opt.DBType == "tibero" {
+		opt.DBType = "oracle" // 같은 문법
+	}
 	if opt.DBType != "maria" && opt.DBType != "oracle" {
-		return nil, fmt.Errorf("DB 종류는 maria 또는 oracle 이어야 합니다")
+		return nil, fmt.Errorf("DB 종류는 maria, oracle, tibero 중 하나여야 합니다")
 	}
 	t := &transformer{opt: opt, oracle: opt.DBType == "oracle", warned: map[string]bool{}}
 	if !t.oracle {

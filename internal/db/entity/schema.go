@@ -10,7 +10,11 @@ const (
 	Maria    DBType = "maria"
 	Oracle   DBType = "oracle"
 	Postgres DBType = "postgres"
+	Tibero   DBType = "tibero"
 )
+
+// Oracle 문법(DDL, PL/SQL, 식별자 규칙)을 쓰는 DB
+func (t DBType) OracleLike() bool { return t == Oracle || t == Tibero }
 
 // 코드성 객체 종류
 type CodeKind string
@@ -40,7 +44,7 @@ const (
 
 type Schema struct {
 	DBType    DBType
-	Name      string // maria: database, oracle: owner, postgres: schema
+	Name      string // maria: database, oracle, tibero: owner, postgres: schema
 	Tables    map[string]*Table
 	Sequences map[string]*Sequence
 	Codes     map[string]*CodeObject // key: Schema.CodeKey(kind, name)

@@ -1,4 +1,4 @@
-import type { DbType } from '../api/sqldelta'
+import { isOracleLike, type DbType } from '../api/sqldelta'
 import { SCHEMA_PATTERN, SCHEMA_TITLE, TABLESPACE_PATTERN, TABLESPACE_TITLE } from '../utils/script'
 import styles from './TransformOptions.module.css'
 
@@ -25,7 +25,7 @@ export default function TransformOptions({ idPrefix, type, value, disabled, onCh
 
   return (
     <div className={styles.fields}>
-      {type === 'oracle' && (
+      {isOracleLike(type) && (
         <>
           <div className={styles.field}>
             <label htmlFor={id('table-ts')}>테이블 테이블스페이스</label>
@@ -56,7 +56,7 @@ export default function TransformOptions({ idPrefix, type, value, disabled, onCh
         </>
       )}
       <div className={styles.field}>
-        <label htmlFor={id('schema')}>{type === 'oracle' ? '스키마' : '데이터베이스'}</label>
+        <label htmlFor={id('schema')}>{isOracleLike(type) ? '스키마' : '데이터베이스'}</label>
         <input
           id={id('schema')}
           value={value.schema}
@@ -74,5 +74,5 @@ export default function TransformOptions({ idPrefix, type, value, disabled, onCh
 
 // 입력값이 하나라도 있는지 (DB 종류에 맞는 항목만)
 export function hasTransform(type: DbType, v: TransformValues): boolean {
-  return v.schema.trim() !== '' || (type === 'oracle' && (v.tableTablespace.trim() !== '' || v.indexTablespace.trim() !== ''))
+  return v.schema.trim() !== '' || (isOracleLike(type) && (v.tableTablespace.trim() !== '' || v.indexTablespace.trim() !== ''))
 }

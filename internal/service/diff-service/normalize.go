@@ -75,7 +75,7 @@ type token struct {
 func tokenize(s string, dbType entity.DBType) []token {
 	var tokens []token
 	maria := dbType == entity.Maria
-	oracle := dbType == entity.Oracle
+	oracle := dbType.OracleLike()
 	postgres := dbType == entity.Postgres
 	n := len(s)
 

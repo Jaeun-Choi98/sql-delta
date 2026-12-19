@@ -398,7 +398,7 @@ func TestOracleTablespaces(t *testing.T) {
 	ms, mt := mariaSchemas()
 	meta.Tablespaces = config.Tablespaces{Table: "X"}
 	s, warns := Render(Compare(ms, mt), meta)
-	if strings.Contains(s, "TABLESPACE X") || !strings.Contains(strings.Join(warns, "\n"), "Oracle 에서만") {
+	if strings.Contains(s, "TABLESPACE X") || !strings.Contains(strings.Join(warns, "\n"), "Oracle, Tibero 에서만") {
 		t.Errorf("maria should ignore tablespaces: %v", warns)
 	}
 }
@@ -596,5 +596,30 @@ func TestPostgresScript(t *testing.T) {
 	if strings.Contains(out, "app.f") || strings.Contains(out, "search_path TO") || !strings.Contains(out, `ALTER SEQUENCE "t_id_seq" OWNED BY "t"."id";`) ||
 		strings.Index(out, "FUNCTION f(a integer)") > strings.Index(out, "CREATE TRIGGER f") {
 		t.Errorf("extract:\n%s", out)
+	}
+}
+
+func TestTiberoPartitionChanges(t *testing.T) {
+	build := func(p *entity.Partition) *entity.Schema {
+		s := entity.NewSchema(entity.Tibero, "APP")
+		s.Tables["T"] = &entity.Table{Name: "T", Columns: []*entity.Column{{Name: "ID", Type: "NUMBER"}}, Partition: p}
+		return s
+	}
+	hash := func(n int) *entity.Partition {
+		return &entity.Partition{Method: "HASH", Expr: `"ID"`, Parts: make([]entity.PartitionItem, n)}
+	}
+	for name, r := range map[string]*Result{
+		"재분할":     Compare(build(hash(2)), build(nil)),
+		"HASH 개수": Compare(build(hash(4)), build(hash(2))),
+	} {
+		if out := render(r, config.DropComment); strings.Contains(out, "\nALTER TABLE") || !strings.Contains(out, "자동 변환하지 않습니다") {
+			t.Errorf("%s:\n%s", name, out)
+		}
+	}
+	// 새 테이블과 TABLESPACE 는 oracle 과 같은 문법
+	r := Compare(build(hash(2)), entity.NewSchema(entity.Tibero, ""))
+	out, _ := Render(r, scriptMeta{DropMode: config.DropComment, Tablespaces: config.Tablespaces{Table: "TS"}})
+	if !strings.Contains(out, "TABLESPACE TS\nPARTITION BY HASH (\"ID\") PARTITIONS 2") {
+		t.Error(out)
 	}
 }

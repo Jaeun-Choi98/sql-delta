@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
 import { errorMessage } from '../api/client'
-import { transform, type TransformDbType, type TransformResult } from '../api/sqldelta'
+import { isOracleLike, transform, type TransformDbType, type TransformResult } from '../api/sqldelta'
 import ScriptView from '../components/ScriptView'
 import TransformOptions, { EMPTY_TRANSFORM, hasTransform, type TransformValues } from '../components/TransformOptions'
 import { formatNumber } from '../utils/format'
@@ -18,7 +18,7 @@ const MAX_BYTES = 32 * 1024 * 1024 // 서버 제한과 같음
 
 function load(): Saved {
   const v = loadValue<Saved>(KEY, { type: 'oracle', options: EMPTY_TRANSFORM })
-  return { type: v.type === 'maria' ? 'maria' : 'oracle', options: { ...EMPTY_TRANSFORM, ...v.options } }
+  return { type: v.type === 'maria' || v.type === 'tibero' ? v.type : 'oracle', options: { ...EMPTY_TRANSFORM, ...v.options } }
 }
 
 type RunState =
@@ -64,7 +64,7 @@ export default function TransformPage() {
       return
     }
     if (!hasTransform(saved.type, saved.options)) {
-      setInputError(saved.type === 'oracle' ? '테이블스페이스나 스키마 중 하나 이상 입력하십시오' : '데이터베이스를 입력하십시오')
+      setInputError(isOracleLike(saved.type) ? '테이블스페이스나 스키마 중 하나 이상 입력하십시오' : '데이터베이스를 입력하십시오')
       return
     }
     setInputError('')
@@ -91,6 +91,7 @@ export default function TransformPage() {
               onChange={(e) => setSaved((s) => ({ ...s, type: e.target.value as TransformDbType }))}
             >
               <option value="oracle">Oracle</option>
+              <option value="tibero">Tibero</option>
               <option value="maria">MariaDB</option>
             </select>
           </div>

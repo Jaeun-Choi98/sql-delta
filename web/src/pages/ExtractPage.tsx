@@ -72,6 +72,7 @@ export default function ExtractPage() {
             <option value="maria">MariaDB</option>
             <option value="oracle">Oracle</option>
             <option value="postgres">PostgreSQL</option>
+            <option value="tibero">Tibero</option>
           </select>
         </div>
 

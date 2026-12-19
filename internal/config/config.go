@@ -33,18 +33,29 @@ type Configuration struct {
 	DropMode    string
 	Tablespaces Tablespaces // oracle: 새로 만드는 테이블/인덱스의 TABLESPACE
 
+	Tibero TiberoConfig
+
 	LogLevel string
 }
 
+// 티베로 접속은 ODBC 를 링크한 별도 실행 파일(cmd/sqldelta-tibero)이 맡는다.
+type TiberoConfig struct {
+	Enable     bool
+	Helper     string // 접속 프로그램 경로. 비우면 본체 실행 파일과 같은 폴더
+	Connection string // ODBC 접속 문자열. %HOST% %PORT% %DB% %USER% %PASSWORD% 를 채운다
+}
+
+const DefaultTiberoConnection = "DRIVER={Tibero 7 ODBC Driver};SERVER=%HOST%;PORT=%PORT%;DB=%DB%;UID=%USER%;PWD=%PASSWORD%"
+
 type DatabaseConfig struct {
-	Type        string // maria, oracle, postgres
+	Type        string // maria, oracle, postgres, tibero
 	Host        string
 	Port        int
 	User        string
 	Passwd      string
-	Name        string // maria, postgres: database
+	Name        string // maria, postgres, tibero: database
 	ServiceName string // oracle: service name
-	Schema      string // oracle: 비교할 owner. 비우면 USER / postgres: 비우면 public
+	Schema      string // oracle, tibero: 비교할 owner. 비우면 USER / postgres: 비우면 public
 	Timeout     int    // 접속 타임아웃(초)
 }
 
@@ -66,9 +77,18 @@ func NewConfiguration(path string) (*Configuration, error) {
 			Table: cfgFile.Section("OUTPUT").Key("TABLE_TABLESPACE").MustString(""),
 			Index: cfgFile.Section("OUTPUT").Key("INDEX_TABLESPACE").MustString(""),
 		}.Normalize(),
+		Tibero: TiberoConfig{
+			Enable:     cfgFile.Section("TIBERO").Key("ENABLE").MustBool(false),
+			Helper:     cfgFile.Section("TIBERO").Key("HELPER").MustString(""),
+			Connection: cfgFile.Section("TIBERO").Key("CONNECTION").MustString(DefaultTiberoConnection),
+		},
 		LogLevel: cfgFile.Section("LOG").Key("LEVEL").MustString("INFO"),
 	}
 
+	// 따옴표 없이 쓰면 ini 가 첫 ; 뒤를 주석으로 버린다
+	if c := config.Tibero.Connection; !strings.Contains(c, "%USER%") || !strings.Contains(c, "%PASSWORD%") {
+		return nil, fmt.Errorf("[TIBERO] CONNECTION must contain %%USER%% and %%PASSWORD%% (wrap the whole value in backquotes)")
+	}
 	if err := ValidateDropMode(config.DropMode); err != nil {
 		return nil, fmt.Errorf("[OUTPUT] %w", err)
 	}
@@ -94,10 +114,10 @@ func loadDatabase(sec *ini.Section) DatabaseConfig {
 	return db
 }
 
-// 종류를 소문자로 맞추고, 비어 있는 스키마를 기본값(oracle: USER, postgres: public)으로 채운다.
+// 종류를 소문자로 맞추고, 비어 있는 스키마를 기본값(oracle, tibero: USER, postgres: public)으로 채운다.
 func (d *DatabaseConfig) Normalize() {
 	d.Type = strings.ToLower(strings.TrimSpace(d.Type))
-	if d.Type == "oracle" && d.Schema == "" {
+	if (d.Type == "oracle" || d.Type == "tibero") && d.Schema == "" {
 		d.Schema = strings.ToUpper(d.User)
 	}
 	if d.Type == "postgres" && d.Schema == "" {
@@ -110,7 +130,7 @@ func (d *DatabaseConfig) Normalize() {
 
 func (d DatabaseConfig) Validate() error {
 	switch d.Type {
-	case "maria", "postgres":
+	case "maria", "postgres", "tibero":
 		if d.Name == "" {
 			return fmt.Errorf("NAME is required for %s", d.Type)
 		}
@@ -119,7 +139,7 @@ func (d DatabaseConfig) Validate() error {
 			return fmt.Errorf("SERVICENAME is required for oracle")
 		}
 	default:
-		return fmt.Errorf("TYPE must be maria, oracle or postgres, got %q", d.Type)
+		return fmt.Errorf("TYPE must be maria, oracle, postgres or tibero, got %q", d.Type)
 	}
 	if d.Host == "" || d.Port <= 0 || d.Port > 65535 || d.User == "" {
 		return fmt.Errorf("HOST, PORT, USER are required")
@@ -148,7 +168,7 @@ func ValidateDropMode(mode string) error {
 	return nil
 }
 
-// 비교 대상 스키마 이름 (maria: database, oracle: owner, postgres: schema)
+// 비교 대상 스키마 이름 (maria: database, oracle, tibero: owner, postgres: schema)
 func (d DatabaseConfig) SchemaName() string {
 	if d.Type != "maria" {
 		return d.Schema
@@ -161,8 +181,8 @@ func (d DatabaseConfig) Describe() string {
 	if d.Type == "oracle" {
 		return fmt.Sprintf("oracle %s@%s:%d/%s (schema %s)", d.User, d.Host, d.Port, d.ServiceName, d.Schema)
 	}
-	if d.Type == "postgres" {
-		return fmt.Sprintf("postgres %s@%s:%d/%s (schema %s)", d.User, d.Host, d.Port, d.Name, d.Schema)
+	if d.Type == "postgres" || d.Type == "tibero" {
+		return fmt.Sprintf("%s %s@%s:%d/%s (schema %s)", d.Type, d.User, d.Host, d.Port, d.Name, d.Schema)
 	}
 	return fmt.Sprintf("maria %s@%s:%d/%s", d.User, d.Host, d.Port, d.Name)
 }

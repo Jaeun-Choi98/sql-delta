@@ -76,11 +76,13 @@ export const TABLESPACE_TITLE = '영문자로 시작하고 영문자, 숫자, _,
 // 백엔드 config.NormalizeSchema 와 같은 규칙
 export const SCHEMA_PATTERN: Record<DbType, string> = {
   oracle: TABLESPACE_PATTERN,
+  tibero: TABLESPACE_PATTERN,
   maria: '[A-Za-z0-9_$]{1,64}',
   postgres: '[A-Za-z0-9_$]{1,63}',
 }
 export const SCHEMA_TITLE: Record<DbType, string> = {
   oracle: TABLESPACE_TITLE,
+  tibero: TABLESPACE_TITLE,
   maria: '영문자, 숫자, _, $ 만 사용할 수 있습니다',
   postgres: '영문자, 숫자, _, $ 만 사용할 수 있습니다',
 }
