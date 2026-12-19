@@ -1,6 +1,6 @@
 //go:build tibero
 
-// sqldelta-tibero: 티베로 접속 프로그램. 본체(sqldelta, sqldelta-server)가 [TIBERO] ENABLE = 1 일 때만 실행한다.
+// sqldelta-tibero: 티베로 접속 프로그램. 본체(sqldelta, sqldelta-server)가 티베로에 접속할 때만 실행한다.
 // ODBC 를 링크하므로 본체와 따로 빌드한다: go build -tags tibero ./cmd/sqldelta-tibero
 //
 // stdin 으로 tibero.Request(JSON)를 받아 stdout 으로 tibero.Response(JSON)를 낸다.

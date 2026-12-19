@@ -40,7 +40,6 @@ type Configuration struct {
 
 // 티베로 접속은 ODBC 를 링크한 별도 실행 파일(cmd/sqldelta-tibero)이 맡는다.
 type TiberoConfig struct {
-	Enable     bool
 	Helper     string // 접속 프로그램 경로. 비우면 본체 실행 파일과 같은 폴더
 	Connection string // ODBC 접속 문자열. %HOST% %PORT% %DB% %USER% %PASSWORD% 를 채운다
 }
@@ -78,7 +77,6 @@ func NewConfiguration(path string) (*Configuration, error) {
 			Index: cfgFile.Section("OUTPUT").Key("INDEX_TABLESPACE").MustString(""),
 		}.Normalize(),
 		Tibero: TiberoConfig{
-			Enable:     cfgFile.Section("TIBERO").Key("ENABLE").MustBool(false),
 			Helper:     cfgFile.Section("TIBERO").Key("HELPER").MustString(""),
 			Connection: cfgFile.Section("TIBERO").Key("CONNECTION").MustString(DefaultTiberoConnection),
 		},

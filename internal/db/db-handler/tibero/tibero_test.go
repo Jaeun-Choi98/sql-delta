@@ -50,7 +50,7 @@ func TestBoundValue(t *testing.T) {
 	}
 }
 
-// 꺼져 있거나 접속 프로그램이 없거나 시작하지 못하면 이유를 알려 준다 (본체는 계속 동작)
+// 접속 프로그램이 없거나 시작하지 못하면 이유를 알려 준다 (본체는 계속 동작)
 func TestHelperErrors(t *testing.T) {
 	defer Configure(config.TiberoConfig{})
 	check := func(cfg config.TiberoConfig, want string) {
@@ -60,14 +60,13 @@ func TestHelperErrors(t *testing.T) {
 			t.Errorf("err = %v, want %q", err, want)
 		}
 	}
-	check(config.TiberoConfig{}, "꺼져 있습니다")
-	check(config.TiberoConfig{Enable: true, Helper: filepath.Join(t.TempDir(), "none")}, "접속 프로그램이 없습니다")
+	check(config.TiberoConfig{Helper: filepath.Join(t.TempDir(), "none")}, "접속 프로그램이 없습니다")
 	if runtime.GOOS != "windows" {
 		p := filepath.Join(t.TempDir(), "h")
 		script := "#!/bin/sh\necho 'error while loading shared libraries: libodbc.so.2' >&2\nexit 127\n"
 		if err := os.WriteFile(p, []byte(script), 0o755); err != nil {
 			t.Fatal(err)
 		}
-		check(config.TiberoConfig{Enable: true, Helper: p}, "unixODBC 를 설치하십시오")
+		check(config.TiberoConfig{Helper: p}, "unixODBC 를 설치하십시오")
 	}
 }

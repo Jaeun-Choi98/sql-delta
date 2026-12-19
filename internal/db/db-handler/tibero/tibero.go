@@ -1,7 +1,7 @@
 // Package tibero 는 티베로 스키마를 읽는다.
 //
 // 티베로는 ODBC 로만 접속할 수 있는데, ODBC 를 링크한 실행 파일은 리눅스에서 libodbc.so 가 없으면 시작조차 못 한다.
-// 그래서 ODBC 는 별도 실행 파일(cmd/sqldelta-tibero)에만 링크하고, 본체는 설정이 켜졌을 때만 그 파일을 실행한다.
+// 그래서 ODBC 는 별도 실행 파일(cmd/sqldelta-tibero)에만 링크하고, 본체는 티베로에 접속할 때만 그 파일을 실행한다.
 // 이 패키지는 ODBC 드라이버를 import 하지 않는다.
 package tibero
 
@@ -44,11 +44,8 @@ type Tibero struct {
 	cfg config.DatabaseConfig
 }
 
-// 설정이 켜져 있는지, 접속되는지 확인한다.
+// 접속 프로그램이 있는지, 접속되는지 확인한다.
 func NewTibero(cfg config.DatabaseConfig) (*Tibero, error) {
-	if !settings.Enable {
-		return nil, errors.New("티베로 사용이 꺼져 있습니다. env.ini 의 [TIBERO] ENABLE 을 1 로 바꾸고 다시 시작하십시오")
-	}
 	t := &Tibero{cfg: cfg}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Duration(cfg.Timeout)*time.Second)
 	defer cancel()
@@ -90,7 +87,7 @@ func (t *Tibero) run(ctx context.Context, extract bool) (*entity.Schema, error) 
 		return nil, err
 	}
 	if _, err := os.Stat(path); err != nil {
-		return nil, fmt.Errorf("티베로 접속 프로그램이 없습니다: %s", path)
+		return nil, fmt.Errorf("티베로 접속 프로그램이 없습니다. sqldelta-tibero 를 빌드해 넣으십시오: %s", path)
 	}
 	in, err := json.Marshal(Request{Database: t.cfg, Connection: settings.Connection, Extract: extract})
 	if err != nil {

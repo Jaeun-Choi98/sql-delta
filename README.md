@@ -43,13 +43,10 @@ Tibero는 ODBC로만 접속할 수 있어, ODBC를 쓰는 부분을 별도 실�
    [Tibero 7 ODBC Driver]
    Driver = /home/tibero7/client/lib/libtbodbc.so
    ```
-3. `env.ini`에서 켜고 다시 시작합니다. 끄려면 `0`으로 바꿉니다.
-   ```ini
-   [TIBERO]
-   ENABLE = 1
-   ```
 
-드라이버 이름이 다르거나 DSN을 쓰려면 `CONNECTION`을 지정합니다. `;`가 들어가므로 전체를 백틱으로 감쌉니다.
+`sqldelta-tibero`가 있으면 바로 쓸 수 있고, 켜고 끄는 설정은 없습니다. 다른 폴더에 두려면 `env.ini`의 `[TIBERO] HELPER`에 경로를 적습니다.
+
+드라이버 이름이 다르거나 DSN을 쓰려면 `[TIBERO] CONNECTION`을 지정합니다. `;`가 들어가므로 전체를 백틱으로 감쌉니다.
 예: ``CONNECTION = `DSN=Tibero7;UID=%USER%;PWD=%PASSWORD%` `` (이때 화면의 호스트, 포트, 데이터베이스는 쓰이지 않습니다)
 
 한글이 깨진다는 오류가 나면 환경변수 `TB_NLS_LANG`을 확인합니다 (지정하지 않으면 `UTF8`로 실행).
