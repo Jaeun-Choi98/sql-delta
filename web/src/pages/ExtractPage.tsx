@@ -6,7 +6,7 @@ import ScriptView from '../components/ScriptView'
 import TransformOptions, { EMPTY_TRANSFORM, hasTransform, type TransformValues } from '../components/TransformOptions'
 import { formatNumber } from '../utils/format'
 import { copyText, downloadText, kindLabel } from '../utils/script'
-import { DEFAULT_PORT, emptyDatabase, loadValue, saveValue, type SavedDatabase } from '../utils/storage'
+import { emptyDatabase, loadValue, parseDbType, portForType, type SavedDatabase, saveValue } from '../utils/storage'
 import styles from './ExtractPage.module.css'
 
 interface Saved {
@@ -19,7 +19,7 @@ const KEY = 'sqldelta.extract'
 
 function load(): Saved {
   const v = loadValue<Saved>(KEY, { type: 'maria', database: emptyDatabase('maria'), options: EMPTY_TRANSFORM })
-  const type: DbType = v.type === 'oracle' ? 'oracle' : 'maria'
+  const type = parseDbType(v.type)
   return { type, database: { ...emptyDatabase(type), ...v.database }, options: { ...EMPTY_TRANSFORM, ...v.options } }
 }
 
@@ -39,11 +39,10 @@ export default function ExtractPage() {
   useEffect(() => () => abortRef.current?.abort(), [])
 
   const changeType = (type: DbType) => {
-    const other = type === 'maria' ? DEFAULT_PORT.oracle : DEFAULT_PORT.maria
     setSaved((s) => ({
       ...s,
       type,
-      database: { ...s.database, port: s.database.port === other || !s.database.port ? DEFAULT_PORT[type] : s.database.port },
+      database: { ...s.database, port: portForType(type, s.database.port) },
     }))
   }
 
@@ -72,6 +71,7 @@ export default function ExtractPage() {
           <select id="extract-db-type" value={saved.type} disabled={loading} onChange={(e) => changeType(e.target.value as DbType)}>
             <option value="maria">MariaDB</option>
             <option value="oracle">Oracle</option>
+            <option value="postgres">PostgreSQL</option>
           </select>
         </div>
 
@@ -150,7 +150,7 @@ function ExtractResultView({ result, options, onOptionsChange }: ResultProps) {
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()
-    if (!hasTransform(type, options)) {
+    if (type === 'postgres' || !hasTransform(type, options)) {
       setApply({ status: 'idle' }) // 원래 스크립트로
       return
     }
@@ -198,30 +198,32 @@ function ExtractResultView({ result, options, onOptionsChange }: ResultProps) {
         </div>
       )}
 
-      <form onSubmit={submit} className={styles.apply}>
-        <div className={styles.applyRow}>
-          <TransformOptions
-            idPrefix="extract-opt"
-            type={type}
-            value={options}
-            disabled={apply.status === 'applying'}
-            onChange={(v) => {
-              onOptionsChange(v)
-              if (apply.status === 'error') setApply({ status: 'idle' })
-            }}
-          />
-          <button type="submit" disabled={apply.status === 'applying'}>
-            {apply.status === 'applying' ? '적용 중...' : '적용'}
-          </button>
-        </div>
-        <p className={apply.status === 'error' ? 'error-text' : 'muted'} role={apply.status === 'error' ? 'alert' : undefined}>
-          {apply.status === 'error'
-            ? apply.message
-            : apply.status === 'applied'
-              ? `적용되었습니다. 문장 ${formatNumber(apply.changed)}개를 바꿨습니다.`
-              : '입력한 값을 넣어 스크립트를 다시 만듭니다. 모두 비우고 적용하면 원래 추출 결과로 돌아갑니다.'}
-        </p>
-      </form>
+      {type !== 'postgres' && (
+        <form onSubmit={submit} className={styles.apply}>
+          <div className={styles.applyRow}>
+            <TransformOptions
+              idPrefix="extract-opt"
+              type={type}
+              value={options}
+              disabled={apply.status === 'applying'}
+              onChange={(v) => {
+                onOptionsChange(v)
+                if (apply.status === 'error') setApply({ status: 'idle' })
+              }}
+            />
+            <button type="submit" disabled={apply.status === 'applying'}>
+              {apply.status === 'applying' ? '적용 중...' : '적용'}
+            </button>
+          </div>
+          <p className={apply.status === 'error' ? 'error-text' : 'muted'} role={apply.status === 'error' ? 'alert' : undefined}>
+            {apply.status === 'error'
+              ? apply.message
+              : apply.status === 'applied'
+                ? `적용되었습니다. 문장 ${formatNumber(apply.changed)}개를 바꿨습니다.`
+                : '입력한 값을 넣어 스크립트를 다시 만듭니다. 모두 비우고 적용하면 원래 추출 결과로 돌아갑니다.'}
+          </p>
+        </form>
+      )}
 
       <ScriptView script={script} />
     </div>

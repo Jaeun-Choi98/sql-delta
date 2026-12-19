@@ -141,7 +141,12 @@ func columnDetail(ch ColumnChange) string {
 		parts = append(parts, fmt.Sprintf("기본값 %s → %s", orNone(t.Default), orNone(s.Default)))
 	}
 	if ch.Extra {
-		parts = append(parts, fmt.Sprintf("속성 %s → %s", orNone(t.Extra), orNone(s.Extra)))
+		if s.Extra != t.Extra {
+			parts = append(parts, fmt.Sprintf("속성 %s → %s", orNone(t.Extra), orNone(s.Extra)))
+		}
+		if s.OwnedSeq != t.OwnedSeq {
+			parts = append(parts, fmt.Sprintf("소유 시퀀스 %s → %s", orNone(t.OwnedSeq), orNone(s.OwnedSeq)))
+		}
 	}
 	if ch.Generated {
 		parts = append(parts, fmt.Sprintf("계산식 %s → %s", orNone(t.Generated), orNone(s.Generated)))
@@ -153,6 +158,9 @@ func columnDetail(ch ColumnChange) string {
 }
 
 func constraintDetail(c *entity.Constraint) string {
+	if c.Def != "" {
+		return c.Def
+	}
 	switch c.Type {
 	case entity.ConCheck:
 		return "CHECK (" + c.Check + ")"

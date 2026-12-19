@@ -100,16 +100,20 @@ func orderCodes(codes []*entity.CodeObject, src *entity.Schema, rank func(entity
 		k := src.CodeKey(c.Kind, c.Name)
 		byKey[k] = c
 		keys = append(keys, k)
-		byName[strings.ToLower(c.Name)] = append(byName[strings.ToLower(c.Name)], k)
+		if c.Kind == entity.KindTrigger && c.Table != "" {
+			continue // postgres 트리거 이름은 다른 객체가 참조하지 않는다 (함수와 이름이 같은 경우가 많음)
+		}
+		name := strings.ToLower(c.BaseName())
+		byName[name] = append(byName[name], k)
 	}
 
 	deps := map[string][]string{}
 	for _, k := range keys {
 		c := byKey[k]
 		for ref := range normalize(c.DDL, src.DBType, src.Name).refs {
-			for _, other := range byName[ref] {
+			for _, other := range byName[strings.ToLower(strings.Trim(ref, `"`))] {
 				o := byKey[other]
-				if fold(o.Name) == fold(c.Name) {
+				if fold(o.BaseName()) == fold(c.BaseName()) && c.Table == "" {
 					// 같은 이름: 패키지 본문은 명세에 의존
 					if c.Kind == entity.KindPackageBody && o.Kind == entity.KindPackage {
 						deps[k] = append(deps[k], other)

@@ -8,6 +8,7 @@ import (
 
 	"sqldelta/internal/db/db-handler/maria"
 	"sqldelta/internal/db/db-handler/oracle"
+	"sqldelta/internal/db/db-handler/postgres"
 )
 
 //go:generate go test . -run TestQueryGuide -update
@@ -27,9 +28,11 @@ var queryOrder = map[string][]string{
 	"oracle": {"tables", "columns", "column_comments", "identity_columns", "constraints", "constraint_columns",
 		"foreign_key_refs", "indexes", "index_columns", "constraint_indexes", "partition_tables", "partition_keys",
 		"partitions", "sequences", "views", "view_columns", "source", "jobs"},
+	"postgres": {"types", "tables", "columns", "constraints", "indexes", "partitions", "sequences", "functions",
+		"views", "triggers", "unsupported"},
 }
 
-var queryFS = map[string]fs.FS{"maria": maria.QueryFS, "oracle": oracle.QueryFS}
+var queryFS = map[string]fs.FS{"maria": maria.QueryFS, "oracle": oracle.QueryFS, "postgres": postgres.QueryFS}
 
 // DB 종류별 카탈로그 조회 쿼리 목록
 func Queries(dbType string) ([]Query, error) {
@@ -95,7 +98,7 @@ func QueryGuide() (string, error) {
 	var b strings.Builder
 	b.WriteString(`# 카탈로그 조회 쿼리
 
-> 이 파일은 ` + "`internal/db/db-handler/{maria,oracle}/queries/*.sql`" + ` 에서 자동으로 만듭니다. 직접 고치지 마십시오.
+> 이 파일은 ` + "`internal/db/db-handler/{maria,oracle,postgres}/queries/*.sql`" + ` 에서 자동으로 만듭니다. 직접 고치지 마십시오.
 > 쿼리나 설명을 바꾸려면 .sql 파일을 고친 뒤 ` + "`go generate ./internal/db/db-handler`" + ` 를 실행합니다.
 
 비교와 추출은 아래 쿼리로 스키마 정보를 읽습니다. 쿼리는 서버/CLI 바이너리에 포함되어 있고,
@@ -106,9 +109,11 @@ func QueryGuide() (string, error) {
 - MariaDB: ` + "`?`" + ` 자리에 데이터베이스 이름을 문자열로 넣습니다. 예: ` + "`WHERE TABLE_SCHEMA = 'app'`" + `
 - Oracle: ` + "`:1`, `:2`" + ` 자리에 스키마(OWNER) 이름을 **대문자** 문자열로 넣습니다. 예: ` + "`WHERE OWNER = 'APP'`" + `
   ` + "`ALL_*`" + ` 뷰는 접속한 계정이 접근할 수 있는 객체만 보여 주므로, 도구와 같은 계정으로 실행해야 같은 결과가 나옵니다.
+- PostgreSQL: ` + "`$1`" + ` 자리에 스키마 이름을 문자열로 넣습니다. 예: ` + "`WHERE n.nspname = 'public'`" + `
+  먼저 ` + "`SET search_path TO 스키마;`" + ` 를 실행해야 정의에 나오는 자기 스키마 이름이 도구와 같이 생략됩니다.
 - ` + "`%s`" + ` 가 있는 쿼리는 식별자를 넣는 형식입니다. 각 쿼리의 안내를 따라 값을 바꿔 넣습니다.
 `)
-	for _, db := range []struct{ typ, label string }{{"maria", "MariaDB"}, {"oracle", "Oracle"}} {
+	for _, db := range []struct{ typ, label string }{{"maria", "MariaDB"}, {"oracle", "Oracle"}, {"postgres", "PostgreSQL"}} {
 		qs, err := Queries(db.typ)
 		if err != nil {
 			return "", err

@@ -8,6 +8,7 @@ import (
 	"sqldelta/internal/config"
 	"sqldelta/internal/db/db-handler/maria"
 	"sqldelta/internal/db/db-handler/oracle"
+	"sqldelta/internal/db/db-handler/postgres"
 	"sqldelta/internal/db/entity"
 )
 
@@ -23,6 +24,8 @@ func NewExtractor(cfg config.DatabaseConfig) (Extractor, error) {
 		return maria.NewMaria(cfg)
 	case "oracle":
 		return oracle.NewOracle(cfg)
+	case "postgres":
+		return postgres.NewPostgres(cfg)
 	}
 	return nil, fmt.Errorf("unsupported db type: %s", cfg.Type)
 }

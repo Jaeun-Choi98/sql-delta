@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react'
 import { errorMessage } from '../api/client'
-import { transform, type DbType, type TransformResult } from '../api/sqldelta'
+import { transform, type TransformDbType, type TransformResult } from '../api/sqldelta'
 import ScriptView from '../components/ScriptView'
 import TransformOptions, { EMPTY_TRANSFORM, hasTransform, type TransformValues } from '../components/TransformOptions'
 import { formatNumber } from '../utils/format'
@@ -9,7 +9,7 @@ import { loadValue, saveValue } from '../utils/storage'
 import styles from './TransformPage.module.css'
 
 interface Saved {
-  type: DbType
+  type: TransformDbType
   options: TransformValues
 }
 
@@ -88,7 +88,7 @@ export default function TransformPage() {
               id="transform-db-type"
               value={saved.type}
               disabled={loading}
-              onChange={(e) => setSaved((s) => ({ ...s, type: e.target.value as DbType }))}
+              onChange={(e) => setSaved((s) => ({ ...s, type: e.target.value as TransformDbType }))}
             >
               <option value="oracle">Oracle</option>
               <option value="maria">MariaDB</option>

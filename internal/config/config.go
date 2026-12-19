@@ -37,14 +37,14 @@ type Configuration struct {
 }
 
 type DatabaseConfig struct {
-	Type        string // maria, oracle
+	Type        string // maria, oracle, postgres
 	Host        string
 	Port        int
 	User        string
 	Passwd      string
-	Name        string // maria: database
+	Name        string // maria, postgres: database
 	ServiceName string // oracle: service name
-	Schema      string // oracle: 비교할 owner. 비우면 USER
+	Schema      string // oracle: 비교할 owner. 비우면 USER / postgres: 비우면 public
 	Timeout     int    // 접속 타임아웃(초)
 }
 
@@ -94,11 +94,14 @@ func loadDatabase(sec *ini.Section) DatabaseConfig {
 	return db
 }
 
-// 종류를 소문자로 맞추고, oracle 스키마가 비어 있으면 USER 로 채운다.
+// 종류를 소문자로 맞추고, 비어 있는 스키마를 기본값(oracle: USER, postgres: public)으로 채운다.
 func (d *DatabaseConfig) Normalize() {
 	d.Type = strings.ToLower(strings.TrimSpace(d.Type))
 	if d.Type == "oracle" && d.Schema == "" {
 		d.Schema = strings.ToUpper(d.User)
+	}
+	if d.Type == "postgres" && d.Schema == "" {
+		d.Schema = "public"
 	}
 	if d.Timeout <= 0 {
 		d.Timeout = 10
@@ -107,16 +110,16 @@ func (d *DatabaseConfig) Normalize() {
 
 func (d DatabaseConfig) Validate() error {
 	switch d.Type {
-	case "maria":
+	case "maria", "postgres":
 		if d.Name == "" {
-			return fmt.Errorf("NAME is required for maria")
+			return fmt.Errorf("NAME is required for %s", d.Type)
 		}
 	case "oracle":
 		if d.ServiceName == "" {
 			return fmt.Errorf("SERVICENAME is required for oracle")
 		}
 	default:
-		return fmt.Errorf("TYPE must be maria or oracle, got %q", d.Type)
+		return fmt.Errorf("TYPE must be maria, oracle or postgres, got %q", d.Type)
 	}
 	if d.Host == "" || d.Port <= 0 || d.Port > 65535 || d.User == "" {
 		return fmt.Errorf("HOST, PORT, USER are required")
@@ -145,9 +148,9 @@ func ValidateDropMode(mode string) error {
 	return nil
 }
 
-// 비교 대상 스키마 이름 (maria: database, oracle: owner)
+// 비교 대상 스키마 이름 (maria: database, oracle: owner, postgres: schema)
 func (d DatabaseConfig) SchemaName() string {
-	if d.Type == "oracle" {
+	if d.Type != "maria" {
 		return d.Schema
 	}
 	return d.Name
@@ -157,6 +160,9 @@ func (d DatabaseConfig) SchemaName() string {
 func (d DatabaseConfig) Describe() string {
 	if d.Type == "oracle" {
 		return fmt.Sprintf("oracle %s@%s:%d/%s (schema %s)", d.User, d.Host, d.Port, d.ServiceName, d.Schema)
+	}
+	if d.Type == "postgres" {
+		return fmt.Sprintf("postgres %s@%s:%d/%s (schema %s)", d.User, d.Host, d.Port, d.Name, d.Schema)
 	}
 	return fmt.Sprintf("maria %s@%s:%d/%s", d.User, d.Host, d.Port, d.Name)
 }

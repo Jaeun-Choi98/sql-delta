@@ -81,27 +81,27 @@ export default function DbForm({ idPrefix, title, description, type, value, pass
           />
         </div>
 
-        {type === 'maria' ? (
+        {type === 'oracle' ? (
+          <div className={styles.field}>
+            <label htmlFor={id('service')} className="required">서비스명</label>
+            <input id={id('service')} value={value.serviceName} onChange={(e) => set('serviceName', e.target.value)} required />
+          </div>
+        ) : (
           <div className={styles.field}>
             <label htmlFor={id('name')} className="required">데이터베이스</label>
             <input id={id('name')} value={value.name} onChange={(e) => set('name', e.target.value)} required />
           </div>
-        ) : (
-          <>
-            <div className={styles.field}>
-              <label htmlFor={id('service')} className="required">서비스명</label>
-              <input id={id('service')} value={value.serviceName} onChange={(e) => set('serviceName', e.target.value)} required />
-            </div>
-            <div className={styles.field}>
-              <label htmlFor={id('schema')}>스키마</label>
-              <input
-                id={id('schema')}
-                value={value.schema}
-                placeholder="비우면 계정과 같음"
-                onChange={(e) => set('schema', e.target.value)}
-              />
-            </div>
-          </>
+        )}
+        {type !== 'maria' && (
+          <div className={styles.field}>
+            <label htmlFor={id('schema')}>스키마</label>
+            <input
+              id={id('schema')}
+              value={value.schema}
+              placeholder={type === 'oracle' ? '비우면 계정과 같음' : '비우면 public'}
+              onChange={(e) => set('schema', e.target.value)}
+            />
+          </div>
         )}
       </div>
 

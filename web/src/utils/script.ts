@@ -1,3 +1,5 @@
+import type { DbType } from '../api/sqldelta'
+
 // 스크립트 다운로드/복사 공용 함수
 
 export function downloadText(fileName: string, text: string): void {
@@ -58,6 +60,9 @@ const KIND_LABELS: Record<string, string> = {
   TRIGGER: '트리거',
   EVENT: '이벤트',
   JOB: '잡',
+  TYPE: '타입',
+  DOMAIN: '도메인',
+  'MATERIALIZED VIEW': '구체화된 뷰',
 }
 
 export function kindLabel(kind: string): string {
@@ -69,11 +74,13 @@ export const TABLESPACE_PATTERN = '[A-Za-z][A-Za-z0-9_$#]{0,127}'
 export const TABLESPACE_TITLE = '영문자로 시작하고 영문자, 숫자, _, $, # 만 사용할 수 있습니다'
 
 // 백엔드 config.NormalizeSchema 와 같은 규칙
-export const SCHEMA_PATTERN: Record<'maria' | 'oracle', string> = {
+export const SCHEMA_PATTERN: Record<DbType, string> = {
   oracle: TABLESPACE_PATTERN,
   maria: '[A-Za-z0-9_$]{1,64}',
+  postgres: '[A-Za-z0-9_$]{1,63}',
 }
-export const SCHEMA_TITLE: Record<'maria' | 'oracle', string> = {
+export const SCHEMA_TITLE: Record<DbType, string> = {
   oracle: TABLESPACE_TITLE,
   maria: '영문자, 숫자, _, $ 만 사용할 수 있습니다',
+  postgres: '영문자, 숫자, _, $ 만 사용할 수 있습니다',
 }

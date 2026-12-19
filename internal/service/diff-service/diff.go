@@ -119,7 +119,7 @@ func Compare(src, tgt *entity.Schema) *Result {
 		switch {
 		case !ok:
 			r.NewSequences = append(r.NewSequences, s)
-		case s.Increment != t.Increment || s.Min != t.Min || s.Max != t.Max || s.Cache != t.Cache || s.Cycle != t.Cycle:
+		case s.Increment != t.Increment || s.Min != t.Min || s.Max != t.Max || s.Cache != t.Cache || s.Cycle != t.Cycle || s.Type != t.Type:
 			r.AlterSequences = append(r.AlterSequences, SequenceChange{Source: s, Target: t})
 		}
 	}
@@ -180,7 +180,8 @@ func (c comparer) table(s, t *entity.Table) *TableDiff {
 
 	// PK: 이름은 무시하고 컬럼 구성만 비교
 	if (s.PrimaryKey == nil) != (t.PrimaryKey == nil) ||
-		s.PrimaryKey != nil && c.names(s.PrimaryKey.Columns) != c.names(t.PrimaryKey.Columns) {
+		s.PrimaryKey != nil && (c.names(s.PrimaryKey.Columns) != c.names(t.PrimaryKey.Columns) ||
+			normExpr(s.PrimaryKey.Def, c.dbType) != normExpr(t.PrimaryKey.Def, c.dbType)) {
 		d.PrimaryKeyChanged = true
 	} else if s.PrimaryKey != nil && c.consIndex(s.PrimaryKey) != c.consIndex(t.PrimaryKey) {
 		if r, ok := c.indexRename(s.PrimaryKey, t.PrimaryKey); ok {
@@ -255,7 +256,7 @@ func (c comparer) column(s, t *entity.Column) *ColumnChange {
 		Type:      normType(s.Type) != normType(t.Type),
 		Nullable:  s.Nullable != t.Nullable,
 		Default:   normExpr(s.Default, c.dbType) != normExpr(t.Default, c.dbType),
-		Extra:     !strings.EqualFold(s.Extra, t.Extra),
+		Extra:     !strings.EqualFold(s.Extra, t.Extra) || s.OwnedSeq != t.OwnedSeq,
 		Generated: normExpr(s.Generated, c.dbType) != normExpr(t.Generated, c.dbType) || s.Stored != t.Stored,
 		Comment:   s.Comment != t.Comment,
 	}
@@ -295,6 +296,7 @@ func (c comparer) consSig(con *entity.Constraint) string {
 		c.names(con.RefColumns),
 		strings.ToUpper(con.OnDelete),
 		strings.ToUpper(con.OnUpdate),
+		normExpr(con.Def, c.dbType),
 	}, "|")
 }
 
@@ -349,6 +351,7 @@ func (c comparer) indexSig(idx *entity.Index) string {
 		strings.ToUpper(idx.Kind),
 		strings.Join(cols, ","),
 		boolStr(idx.Local),
+		normExpr(idx.Def, c.dbType),
 	}, "|")
 }
 
@@ -366,9 +369,9 @@ func (c comparer) partition(s, t *entity.Partition) *PartitionDiff {
 		return &PartitionDiff{Repartition: true}
 	}
 
-	// HASH/KEY 파티션 이름은 자동 생성되는 경우가 많아 개수만 비교한다
+	// HASH/KEY 파티션 이름은 자동 생성되는 경우가 많아 개수만 비교한다 (postgres 는 파티션마다 이름 붙인 테이블)
 	method := strings.ToUpper(s.Method)
-	if strings.Contains(method, "HASH") || strings.Contains(method, "KEY") {
+	if c.dbType != entity.Postgres && (strings.Contains(method, "HASH") || strings.Contains(method, "KEY")) {
 		if len(s.Parts) != len(t.Parts) {
 			return &PartitionDiff{CountOnly: true}
 		}

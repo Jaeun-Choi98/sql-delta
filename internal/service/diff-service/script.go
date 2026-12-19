@@ -37,7 +37,11 @@ func Render(r *Result, meta scriptMeta) (string, []string) {
 		b.WriteString("-- sqldelta 스키마 DDL 추출\n")
 		fmt.Fprintf(&b, "-- 생성 시각 : %s\n", meta.GeneratedAt.Format("2006-01-02 15:04:05"))
 		fmt.Fprintf(&b, "-- 추출 대상 : %s\n", meta.Source)
-		b.WriteString("-- 객체 이름에 스키마와 테이블스페이스를 붙이지 않았습니다. 실행하는 계정(데이터베이스)에 만들어집니다.\n")
+		if r.Source.DBType == entity.Postgres {
+			b.WriteString("-- 객체 이름에 스키마를 붙이지 않았습니다. search_path 의 첫 스키마에 만들어집니다.\n")
+		} else {
+			b.WriteString("-- 객체 이름에 스키마와 테이블스페이스를 붙이지 않았습니다. 실행하는 계정(데이터베이스)에 만들어집니다.\n")
+		}
 	} else {
 		b.WriteString("-- sqldelta 스키마 동기화 스크립트\n")
 		fmt.Fprintf(&b, "-- 생성 시각 : %s\n", meta.GeneratedAt.Format("2006-01-02 15:04:05"))
@@ -121,6 +125,17 @@ type KindCount struct {
 	Count int    `json:"count"`
 }
 
+// 요약에 표시할 코드 객체 종류
+func codeKinds(t entity.DBType) []string {
+	switch t {
+	case entity.Oracle:
+		return []string{"VIEW", "FUNCTION", "PROCEDURE", "PACKAGE", "PACKAGE BODY", "TRIGGER", "JOB"}
+	case entity.Postgres:
+		return []string{"TYPE", "DOMAIN", "VIEW", "MATERIALIZED VIEW", "FUNCTION", "PROCEDURE", "TRIGGER"}
+	}
+	return []string{"VIEW", "FUNCTION", "PROCEDURE", "TRIGGER", "EVENT"}
+}
+
 // 새로 만드는 객체 수 (추출 요약). 0 인 종류는 뺀다.
 func ObjectCounts(r *Result) []KindCount {
 	indexes := 0
@@ -128,11 +143,7 @@ func ObjectCounts(r *Result) []KindCount {
 		indexes += len(t.Indexes)
 	}
 	out := []KindCount{{"TABLE", len(r.NewTables)}, {"INDEX", indexes}, {"SEQUENCE", len(r.NewSequences)}}
-	kinds := []string{"VIEW", "FUNCTION", "PROCEDURE", "TRIGGER", "EVENT"}
-	if r.Source.DBType == entity.Oracle {
-		kinds = []string{"VIEW", "FUNCTION", "PROCEDURE", "PACKAGE", "PACKAGE BODY", "TRIGGER", "JOB"}
-	}
-	for _, k := range kinds {
+	for _, k := range codeKinds(r.Source.DBType) {
 		n := 0
 		for _, c := range r.NewCodes {
 			if string(c.Kind) == k {
@@ -178,11 +189,7 @@ func Summary(r *Result) []string {
 		fmt.Sprintf("%-14s 생성 %d / 변경 %d (컬럼 변경 %d건) / 삭제 %d", "TABLE", len(r.NewTables), len(r.AlterTables), alterCols, len(r.DropTables)),
 		fmt.Sprintf("%-14s 생성 %d / 변경 %d / 삭제 %d", "SEQUENCE", len(r.NewSequences), len(r.AlterSequences), len(r.DropSequences)),
 	}
-	kinds := []string{"VIEW", "FUNCTION", "PROCEDURE", "TRIGGER", "EVENT"}
-	if r.Source.DBType == "oracle" {
-		kinds = []string{"VIEW", "FUNCTION", "PROCEDURE", "PACKAGE", "PACKAGE BODY", "TRIGGER", "JOB"}
-	}
-	for _, k := range kinds {
+	for _, k := range codeKinds(r.Source.DBType) {
 		n := count(k)
 		out = append(out, fmt.Sprintf("%-14s 생성 %d / 교체 %d / 삭제 %d", k, n[0], n[1], n[2]))
 	}

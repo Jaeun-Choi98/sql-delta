@@ -1,6 +1,7 @@
 import { request } from './client'
 
-export type DbType = 'maria' | 'oracle'
+export type DbType = 'maria' | 'oracle' | 'postgres'
+export type TransformDbType = Exclude<DbType, 'postgres'> // 스크립트 변환이 지원하는 종류
 export type DropMode = 'comment' | 'execute'
 
 // 백엔드 request.DatabaseRequest
@@ -10,9 +11,9 @@ export interface DatabaseInput {
   port: number
   user: string
   password: string
-  name: string // maria: database
+  name: string // maria, postgres: database
   serviceName: string // oracle
-  schema: string // oracle: 비우면 USER
+  schema: string // oracle: 비우면 USER, postgres: 비우면 public
 }
 
 export type ChangeAction = 'create' | 'alter' | 'drop'
@@ -106,7 +107,7 @@ export interface ExtractResult {
 
 // 백엔드 request.TransformRequest
 export interface TransformInput extends Tablespaces {
-  dbType: DbType
+  dbType: TransformDbType
   script: string
   schema: string // 비우면 바꾸지 않음
 }

@@ -1,4 +1,4 @@
-// sqldelta: 두 DB 스키마(maria-maria, oracle-oracle)를 비교해 타겟을 소스와 같게 만드는 DDL 스크립트를 생성한다.
+// sqldelta: 두 DB 스키마(maria-maria, oracle-oracle, postgres-postgres)를 비교해 타겟을 소스와 같게 만드는 DDL 스크립트를 생성한다.
 //
 //	sqldelta -config env.ini [-out output/sync.sql]                        비교 ([SOURCE] → [TARGET])
 //	sqldelta -mode extract -config env.ini [-out ...] [변환 옵션]           [SOURCE] 스키마 DDL 추출

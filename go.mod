@@ -8,6 +8,7 @@ require (
 	github.com/go-ini/ini v1.67.0
 	github.com/go-sql-driver/mysql v1.7.1
 	github.com/golang-jwt/jwt/v5 v5.2.2
+	github.com/lib/pq v1.12.3
 	github.com/sijms/go-ora/v2 v2.9.0
 )
 

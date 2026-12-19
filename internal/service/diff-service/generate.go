@@ -49,9 +49,20 @@ type dialect interface {
 	warnings() []string
 }
 
+// 공통 순서만으로 부족한 DB(postgres)가 추가로 구현한다
+type extendedDialect interface {
+	prelude(r *Result) []stmt                                       // 맨 앞의 세션 설정
+	earlyCodes(r *Result) map[*entity.CodeObject]bool               // 테이블보다 먼저 만들 코드 객체
+	rebuildCodes(r *Result) (drops, recreates []*entity.CodeObject) // 테이블 변경 전에 지우고 다시 만들 코드 객체
+	replaceCode(src, tgt *entity.CodeObject, ddl string) []stmt     // 정의가 다른 코드 객체 교체
+}
+
 func newDialect(t entity.DBType, ts config.Tablespaces) dialect {
-	if t == entity.Oracle {
+	switch t {
+	case entity.Oracle:
 		return &oracleDialect{ts: ts}
+	case entity.Postgres:
+		return &postgresDialect{}
 	}
 	return &mariaDialect{}
 }
@@ -64,6 +75,8 @@ type section struct {
 // 스크립트 본문 구성. 실행 순서:
 //  1. 시퀀스  2. 변경 대상 제약/인덱스 삭제  3. 테이블 생성  4. 테이블 변경
 //  5. 인덱스 생성  6. 제약조건 추가  7. 코드 객체  8. 삭제 대상(타겟에만 존재)
+//
+// postgres 는 맨 앞에 세션 설정과, 테이블이 쓰는 타입/함수 생성이 더 있다.
 func buildSections(r *Result, d dialect) ([]section, []string) {
 	var warnings []string
 	fold := r.Source.DBType.Fold
@@ -98,6 +111,24 @@ func buildSections(r *Result, d dialect) ([]section, []string) {
 		}
 	}
 	predrop.stmts = concat(fks, others, pks, idxs)
+
+	var setup section
+	var early map[*entity.CodeObject]bool
+	var recreates []*entity.CodeObject
+	ext, extended := d.(extendedDialect)
+	if extended {
+		setup = section{title: "실행 설정", stmts: ext.prelude(r)}
+		early = ext.earlyCodes(r)
+		var drops []*entity.CodeObject
+		drops, recreates = ext.rebuildCodes(r)
+		var views []stmt
+		for _, c := range drops {
+			s := d.dropCode(c)
+			s.drop = false // 다시 만들기 위한 삭제는 항상 실행
+			views = append(views, s)
+		}
+		predrop.stmts = concat(views, predrop.stmts)
+	}
 
 	create := section{title: "테이블 생성"}
 	newTables := orderTables(r.NewTables, fold)
@@ -155,17 +186,41 @@ func buildSections(r *Result, d dialect) ([]section, []string) {
 	cons.stmts = append(cons.stmts, fkAdds...)
 
 	// 7. 코드 객체
+	earlyCode := section{title: "타입, 테이블이 사용하는 함수 생성/변경"}
 	code := section{title: "코드 객체 생성/교체 (의존성 순)"}
 	modified := map[*entity.CodeObject]bool{}
 	for _, c := range r.ModCodes {
 		modified[c] = true
 	}
-	ordered, cyclic := orderCodes(append(append([]*entity.CodeObject{}, r.NewCodes...), r.ModCodes...), r.Source, d.codeRank)
+	codes := append(append([]*entity.CodeObject{}, r.NewCodes...), r.ModCodes...)
+	queued := map[*entity.CodeObject]bool{}
+	for _, c := range codes {
+		queued[c] = true
+	}
+	for _, c := range recreates {
+		if !queued[c] {
+			codes = append(codes, c)
+		}
+		delete(modified, c) // 이미 지웠으므로 새로 만들기만 한다
+	}
+	ordered, cyclic := orderCodes(codes, r.Source, d.codeRank)
 	if len(cyclic) > 0 {
 		warnings = append(warnings, "순환 참조로 의존성 순서를 확정하지 못한 코드 객체(종류 순으로 배치): "+strings.Join(cyclic, ", "))
 	}
 	rewrite := schemaRewriter(d, r.Source.Name, r.Target.Name)
 	for _, c := range ordered {
+		if extended {
+			stmts := []stmt{d.createCode(c, rewrite(c.DDL))}
+			if modified[c] {
+				stmts = ext.replaceCode(c, r.Target.Codes[r.Target.CodeKey(c.Kind, c.Name)], rewrite(c.DDL))
+			}
+			if early[c] {
+				earlyCode.stmts = append(earlyCode.stmts, stmts...)
+			} else {
+				code.stmts = append(code.stmts, stmts...)
+			}
+			continue
+		}
 		if modified[c] && d.replaceNeedsDrop(c.Kind) {
 			ds := d.dropCode(c)
 			ds.drop = false // 교체를 위한 삭제는 항상 실행
@@ -178,7 +233,12 @@ func buildSections(r *Result, d dialect) ([]section, []string) {
 	drop := section{title: "삭제 대상 (타겟에만 존재)"}
 	drops := append([]*entity.CodeObject{}, r.DropCodes...)
 	sort.SliceStable(drops, func(i, j int) bool { return d.codeRank(drops[i].Kind) > d.codeRank(drops[j].Kind) })
+	var types []stmt // 타입은 쓰는 테이블을 지운 뒤에 지운다
 	for _, c := range drops {
+		if c.Kind == entity.KindType || c.Kind == entity.KindDomain {
+			types = append(types, d.dropCode(c))
+			continue
+		}
 		drop.stmts = append(drop.stmts, d.dropCode(c))
 	}
 	fks, others, idxs = nil, nil, nil
@@ -210,9 +270,10 @@ func buildSections(r *Result, d dialect) ([]section, []string) {
 	for _, s := range r.DropSequences {
 		drop.stmts = append(drop.stmts, d.dropSequence(s))
 	}
+	drop.stmts = append(drop.stmts, types...)
 
 	warnings = append(warnings, d.warnings()...)
-	return []section{seq, predrop, create, alter, index, cons, code, drop}, warnings
+	return []section{setup, earlyCode, seq, predrop, create, alter, index, cons, code, drop}, warnings
 }
 
 // 스키마 이름이 다르면 코드 본문의 원본 스키마 한정자를 지워 타겟 스키마 기준으로 실행되게 한다.

@@ -6,7 +6,7 @@ import DbForm from '../components/DbForm'
 import ScriptView from '../components/ScriptView'
 import { formatNumber } from '../utils/format'
 import { copyText } from '../utils/script'
-import { DEFAULT_PORT, loadSettings, saveSettings, type SavedSettings } from '../utils/storage'
+import { loadSettings, portForType, saveSettings, type SavedSettings } from '../utils/storage'
 import styles from './ComparePage.module.css'
 
 type RunState =
@@ -29,13 +29,11 @@ export default function ComparePage() {
   useEffect(() => () => abortRef.current?.abort(), [])
 
   const changeType = (type: DbType) => {
-    const other = type === 'maria' ? DEFAULT_PORT.oracle : DEFAULT_PORT.maria
-    const port = (p: number) => (p === other || !p ? DEFAULT_PORT[type] : p)
     setSettings((s) => ({
       ...s,
       type,
-      source: { ...s.source, port: port(s.source.port) },
-      target: { ...s.target, port: port(s.target.port) },
+      source: { ...s.source, port: portForType(type, s.source.port) },
+      target: { ...s.target, port: portForType(type, s.target.port) },
     }))
   }
 
@@ -76,6 +74,7 @@ export default function ComparePage() {
             >
               <option value="maria">MariaDB</option>
               <option value="oracle">Oracle</option>
+              <option value="postgres">PostgreSQL</option>
             </select>
           </div>
           <div className={styles.option}>

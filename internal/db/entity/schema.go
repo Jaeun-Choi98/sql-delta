@@ -7,8 +7,9 @@ import "strings"
 type DBType string
 
 const (
-	Maria  DBType = "maria"
-	Oracle DBType = "oracle"
+	Maria    DBType = "maria"
+	Oracle   DBType = "oracle"
+	Postgres DBType = "postgres"
 )
 
 // 코드성 객체 종류
@@ -21,8 +22,11 @@ const (
 	KindPackage     CodeKind = "PACKAGE"      // oracle
 	KindPackageBody CodeKind = "PACKAGE BODY" // oracle
 	KindTrigger     CodeKind = "TRIGGER"
-	KindEvent       CodeKind = "EVENT" // maria
-	KindJob         CodeKind = "JOB"   // oracle DBMS_SCHEDULER (maria EVENT 대응)
+	KindEvent       CodeKind = "EVENT"             // maria
+	KindJob         CodeKind = "JOB"               // oracle DBMS_SCHEDULER (maria EVENT 대응)
+	KindMatView     CodeKind = "MATERIALIZED VIEW" // postgres
+	KindType        CodeKind = "TYPE"              // postgres ENUM, 복합 타입
+	KindDomain      CodeKind = "DOMAIN"            // postgres
 )
 
 // 제약조건 종류
@@ -31,11 +35,12 @@ const (
 	ConUnique  = "UNIQUE"
 	ConCheck   = "CHECK"
 	ConForeign = "FOREIGN KEY"
+	ConExclude = "EXCLUDE" // postgres
 )
 
 type Schema struct {
 	DBType    DBType
-	Name      string // maria: database, oracle: owner
+	Name      string // maria: database, oracle: owner, postgres: schema
 	Tables    map[string]*Table
 	Sequences map[string]*Sequence
 	Codes     map[string]*CodeObject // key: Schema.CodeKey(kind, name)
@@ -52,7 +57,7 @@ func NewSchema(dbType DBType, name string) *Schema {
 	}
 }
 
-// 이름 대조용 키. maria 는 대소문자를 구분하지 않고, oracle 은 카탈로그에 저장된 이름 그대로 비교한다.
+// 이름 대조용 키. maria 는 대소문자를 구분하지 않고, 나머지는 카탈로그에 저장된 이름 그대로 비교한다.
 func (t DBType) Fold(name string) string {
 	if t == Maria {
 		return strings.ToLower(name)
@@ -81,7 +86,8 @@ type Column struct {
 	Default   string // 기본값 식 원문. "" 이면 없음
 	Extra     string // maria: auto_increment, on update ... / oracle: GENERATED ... AS IDENTITY
 	Generated string // 가상(계산) 컬럼 식. "" 이면 일반 컬럼
-	Stored    bool   // maria: STORED/PERSISTENT 계산 컬럼
+	Stored    bool   // maria: STORED/PERSISTENT 계산 컬럼, postgres: STORED
+	OwnedSeq  string // postgres: 컬럼이 소유한 시퀀스 (serial)
 	Comment   string
 }
 
@@ -95,6 +101,7 @@ type Constraint struct {
 	RefColumns  []string
 	OnDelete    string
 	OnUpdate    string
+	Def         string // postgres: pg_get_constraintdef 원문. 있으면 DDL 에 그대로 쓴다
 	SystemNamed bool   // 이름이 DB 자동 생성(oracle SYS_C...)이면 이름 대신 정의로 대조
 	Index       *Index // oracle PK/UNIQUE: 제약 이름과 다른 이름의 인덱스를 쓸 때만 채움 (USING INDEX)
 }
@@ -105,6 +112,7 @@ type Index struct {
 	Kind        string   // maria: BTREE/HASH/FULLTEXT/SPATIAL, oracle: NORMAL/BITMAP
 	Columns     []string // 컬럼명 또는 식. 정렬/길이 포함 ex) "name(10)", "\"COL\" DESC", "UPPER(\"NAME\")"
 	Local       bool     // oracle LOCAL 파티션 인덱스
+	Def         string   // postgres: pg_get_indexdef 원문. 있으면 DDL 에 그대로 쓴다
 	SystemNamed bool
 }
 
@@ -117,11 +125,12 @@ type Partition struct {
 
 type PartitionItem struct {
 	Name  string
-	Value string // maria PARTITION_DESCRIPTION, oracle HIGH_VALUE. HASH 는 ""
+	Value string // maria PARTITION_DESCRIPTION, oracle HIGH_VALUE (HASH 는 ""), postgres FOR VALUES ... / DEFAULT
 }
 
 type Sequence struct {
 	Name      string
+	Type      string // postgres: smallint, integer, bigint
 	Start     string
 	Increment string
 	Min       string
@@ -133,6 +142,19 @@ type Sequence struct {
 // 코드성 객체. DDL 은 그대로 실행 가능한 CREATE OR REPLACE 구문(종결자 제외)이다.
 type CodeObject struct {
 	Kind CodeKind
-	Name string
+	Name string // 종류 안에서 유일한 이름. postgres 함수는 "f(integer)", 트리거는 "trg ON t"
 	DDL  string
+
+	// postgres 만 사용
+	Base   string   // 인자/테이블을 뺀 이름. "" 이면 Name 과 같음
+	Table  string   // 트리거가 걸린 테이블
+	Header string   // 바뀌면 CREATE OR REPLACE 로 교체할 수 없는 부분 (함수 인자/반환 타입, 뷰 컬럼)
+	Labels []string // ENUM 값
+}
+
+func (c *CodeObject) BaseName() string {
+	if c.Base != "" {
+		return c.Base
+	}
+	return c.Name
 }

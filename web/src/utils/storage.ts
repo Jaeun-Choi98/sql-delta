@@ -13,7 +13,16 @@ export interface SavedSettings {
 
 const KEY = 'sqldelta.settings'
 
-export const DEFAULT_PORT: Record<DbType, number> = { maria: 3306, oracle: 1521 }
+export const DEFAULT_PORT: Record<DbType, number> = { maria: 3306, oracle: 1521, postgres: 5432 }
+
+export function parseDbType(v: unknown): DbType {
+  return v === 'oracle' || v === 'postgres' ? v : 'maria'
+}
+
+// DB 종류를 바꿀 때: 비었거나 다른 종류의 기본 포트면 새 기본 포트로 바꾼다.
+export function portForType(type: DbType, port: number): number {
+  return !port || Object.values(DEFAULT_PORT).includes(port) ? DEFAULT_PORT[type] : port
+}
 
 export function emptyDatabase(type: DbType): SavedDatabase {
   return { host: '', port: DEFAULT_PORT[type], user: '', name: '', serviceName: '', schema: '' }
@@ -34,7 +43,7 @@ export function loadSettings(): SavedSettings {
     }
     const parsed = JSON.parse(raw) as Partial<SavedSettings>
     return {
-      type: parsed.type === 'oracle' ? 'oracle' : 'maria',
+      type: parseDbType(parsed.type),
       source: { ...fallback.source, ...parsed.source },
       target: { ...fallback.target, ...parsed.target },
       dropMode: parsed.dropMode === 'execute' ? 'execute' : 'comment',

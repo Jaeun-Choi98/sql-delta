@@ -14,14 +14,14 @@ type LoginRequest struct {
 }
 
 type DatabaseRequest struct {
-	Type        string `json:"type"` // maria, oracle
+	Type        string `json:"type"` // maria, oracle, postgres
 	Host        string `json:"host"`
 	Port        int    `json:"port"`
 	User        string `json:"user"`
 	Password    string `json:"password"`
-	Name        string `json:"name"`        // maria: database
+	Name        string `json:"name"`        // maria, postgres: database
 	ServiceName string `json:"serviceName"` // oracle
-	Schema      string `json:"schema"`      // oracle: 비우면 USER
+	Schema      string `json:"schema"`      // oracle: 비우면 USER, postgres: 비우면 public
 }
 
 type ConnectionTestRequest struct {
@@ -68,7 +68,7 @@ func (r DatabaseRequest) ToConfig(label string) (config.DatabaseConfig, error) {
 	cfg.Normalize()
 
 	switch {
-	case cfg.Type != "maria" && cfg.Type != "oracle":
+	case cfg.Type != "maria" && cfg.Type != "oracle" && cfg.Type != "postgres":
 		return cfg, errors.New(label + ": DB 종류를 선택하십시오")
 	case cfg.Host == "":
 		return cfg, errors.New(label + ": 호스트를 입력하십시오")
@@ -76,7 +76,7 @@ func (r DatabaseRequest) ToConfig(label string) (config.DatabaseConfig, error) {
 		return cfg, errors.New(label + ": 포트는 1~65535 사이여야 합니다")
 	case cfg.User == "":
 		return cfg, errors.New(label + ": 계정을 입력하십시오")
-	case cfg.Type == "maria" && cfg.Name == "":
+	case cfg.Type != "oracle" && cfg.Name == "":
 		return cfg, errors.New(label + ": 데이터베이스 이름을 입력하십시오")
 	case cfg.Type == "oracle" && cfg.ServiceName == "":
 		return cfg, errors.New(label + ": 서비스명을 입력하십시오")

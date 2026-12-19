@@ -1,6 +1,7 @@
 package diffservice
 
 import (
+	"regexp"
 	"strings"
 
 	"sqldelta/internal/db/entity"
@@ -15,7 +16,7 @@ type normalized struct {
 // SQL/코드 본문을 비교용으로 정규화한다.
 //   - 주석 제거 (--, /* */, maria 는 # 포함)
 //   - 공백 차이 제거: 토큰 단위로 나눈 뒤 공백 하나로 연결
-//   - 문자열 리터럴 외의 대소문자 무시, 식별자 인용부호(` 또는 단순 대문자 "X") 제거
+//   - 문자열 리터럴 외의 대소문자 무시, 식별자 인용부호(`, oracle 단순 대문자 "X", postgres 단순 소문자 "x") 제거
 //   - 자기 스키마 한정자(schema.) 제거, 끝의 ; 와 / 제거
 func normalize(sql string, dbType entity.DBType, schema string) normalized {
 	tokens := tokenize(sql, dbType)
@@ -74,11 +75,13 @@ type token struct {
 func tokenize(s string, dbType entity.DBType) []token {
 	var tokens []token
 	maria := dbType == entity.Maria
+	oracle := dbType == entity.Oracle
+	postgres := dbType == entity.Postgres
 	n := len(s)
 
 	isWord := func(c byte) bool {
-		return c == '_' || c == '$' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' ||
-			c >= 0x80 || (!maria && (c == '#' || c == '@'))
+		return c == '_' || (c == '$' && !postgres) || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' ||
+			c >= 0x80 || (oracle && (c == '#' || c == '@'))
 	}
 
 	for i := 0; i < n; {
@@ -100,7 +103,13 @@ func tokenize(s string, dbType entity.DBType) []token {
 				i += end + 4
 			}
 
-		case !maria && (c == 'q' || c == 'Q') && i+2 < n && s[i+1] == '\'':
+		case postgres && c == '$' && reDollarTag.MatchString(s[i:]):
+			// 함수 본문을 감싸는 $$, $function$. 안쪽은 일반 코드로 나눈다
+			tag := reDollarTag.FindString(s[i:])
+			tokens = append(tokens, token{text: tag})
+			i += len(tag)
+
+		case oracle && (c == 'q' || c == 'Q') && i+2 < n && s[i+1] == '\'':
 			// oracle q'[...]' 리터럴
 			open := s[i+2]
 			closeCh := map[byte]byte{'[': ']', '{': '}', '(': ')', '<': '>'}[open]
@@ -125,8 +134,8 @@ func tokenize(s string, dbType entity.DBType) []token {
 		case c == '`' || (!maria && c == '"'):
 			j := scanQuoted(s, i, c, false)
 			inner := s[i+1 : max(i+1, j-1)]
-			if c == '`' || isPlainUpper(inner) {
-				// `col`, "COL" 은 인용부호 없는 식별자와 같다
+			if c == '`' || oracle && isPlainUpper(inner) || postgres && isPlainLower(inner) {
+				// `col`, oracle "COL", postgres "col" 은 인용부호 없는 식별자와 같다
 				tokens = append(tokens, token{text: strings.ToLower(inner), ident: true})
 			} else {
 				tokens = append(tokens, token{text: s[i:j], ident: true})
@@ -168,6 +177,13 @@ func scanQuoted(s string, i int, q byte, backslash bool) int {
 	}
 	return len(s)
 }
+
+var (
+	reDollarTag  = regexp.MustCompile(`^\$([A-Za-z_][A-Za-z0-9_]*)?\$`)
+	rePlainLower = regexp.MustCompile(`^[a-z_][a-z0-9_]*$`)
+)
+
+func isPlainLower(s string) bool { return rePlainLower.MatchString(s) }
 
 func isPlainUpper(s string) bool {
 	if s == "" || s[0] < 'A' || s[0] > 'Z' {

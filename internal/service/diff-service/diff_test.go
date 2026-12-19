@@ -541,3 +541,60 @@ func TestExtractRender(t *testing.T) {
 		}
 	}
 }
+
+// 추출한 정의 형태(pg_get_*)로 만든 두 스키마를 비교한 스크립트의 문장과 순서
+func TestPostgresScript(t *testing.T) {
+	build := func(name, nameType string, labels []string, viewHeader string) *entity.Schema {
+		s := entity.NewSchema(entity.Postgres, name)
+		s.Tables["t"] = &entity.Table{Name: "t", Columns: []*entity.Column{
+			{Name: "id", Type: "integer", Default: "nextval('t_id_seq'::regclass)", OwnedSeq: "t_id_seq"},
+			{Name: "name", Type: nameType, Nullable: true, Default: "'a'::text"},
+		}, PrimaryKey: &entity.Constraint{Name: "t_pkey", Type: entity.ConPrimary, Columns: []string{"id"}, Def: "PRIMARY KEY (id)"}}
+		s.Sequences["t_id_seq"] = &entity.Sequence{Name: "t_id_seq", Type: "integer", Start: "1", Increment: "1", Min: "1", Max: "2147483647", Cache: "1"}
+		add := func(c *entity.CodeObject) { s.Codes[s.CodeKey(c.Kind, c.Name)] = c }
+		add(&entity.CodeObject{Kind: entity.KindType, Name: "st", DDL: `CREATE TYPE "st" AS ENUM ('` + strings.Join(labels, "', '") + `')`, Labels: labels})
+		add(&entity.CodeObject{Kind: entity.KindView, Name: "v", Header: viewHeader, DDL: "CREATE OR REPLACE VIEW \"v\" AS\n SELECT name FROM t"})
+		add(&entity.CodeObject{Kind: entity.KindView, Name: "v2", Header: "name text", DDL: "CREATE OR REPLACE VIEW \"v2\" AS\n SELECT name FROM v"})
+		add(&entity.CodeObject{Kind: entity.KindFunction, Name: "f(integer)", Base: "f", Header: "a integer -> integer",
+			DDL: "CREATE OR REPLACE FUNCTION " + name + ".f(a integer)\n RETURNS integer\n LANGUAGE sql\nAS $function$ select a $function$"})
+		add(&entity.CodeObject{Kind: entity.KindTrigger, Name: "f ON t", Base: "f", Table: "t", DDL: "CREATE TRIGGER f BEFORE UPDATE ON t FOR EACH ROW EXECUTE FUNCTION f()"})
+		return s
+	}
+	src := build("app", "character varying(50)", []string{"new", "paid", "done"}, "name character varying(50)")
+	if r := Compare(src, build("app_dev", "character varying(50)", []string{"new", "paid", "done"}, "name character varying(50)")); !r.Empty() {
+		t.Fatalf("스키마 이름만 다르면 차이가 없어야 한다: %+v", Changes(r))
+	}
+
+	out := render(Compare(src, build("app_dev", "character varying(30)", []string{"paid", "done"}, "name character varying(30)")), config.DropComment)
+	last := -1
+	for _, want := range []string{
+		`SET search_path TO "app_dev";`,
+		`ALTER TYPE "st" ADD VALUE 'new' BEFORE 'paid';`,
+		`DROP VIEW "v2";`,
+		`DROP VIEW "v";`,
+		`ALTER TABLE "t" ALTER COLUMN "name" DROP DEFAULT;`,
+		`ALTER TABLE "t" ALTER COLUMN "name" TYPE character varying(50) USING "name"::character varying(50);`,
+		`ALTER TABLE "t" ALTER COLUMN "name" SET DEFAULT 'a'::text;`,
+		`CREATE OR REPLACE VIEW "v" AS`,
+		`CREATE OR REPLACE VIEW "v2" AS`,
+	} {
+		i := strings.Index(out, want)
+		if i <= last {
+			t.Errorf("%q 가 없거나 순서가 다르다\n%s", want, out)
+		}
+		last = i
+	}
+
+	// 값 삭제는 자동 변환하지 않는다
+	out = render(Compare(src, build("app_dev", "character varying(50)", []string{"new", "old", "done"}, "name character varying(50)")), config.DropComment)
+	if strings.Contains(out, "ADD VALUE") || !strings.Contains(out, "자동 변환하지 않습니다") {
+		t.Errorf("enum 값 삭제:\n%s", out)
+	}
+
+	// 추출: 스키마 이름이 없고, 함수가 같은 이름의 트리거보다 먼저 나온다
+	out = render(Compare(src, entity.NewSchema(entity.Postgres, "")), config.DropComment)
+	if strings.Contains(out, "app.f") || strings.Contains(out, "search_path TO") || !strings.Contains(out, `ALTER SEQUENCE "t_id_seq" OWNED BY "t"."id";`) ||
+		strings.Index(out, "FUNCTION f(a integer)") > strings.Index(out, "CREATE TRIGGER f") {
+		t.Errorf("extract:\n%s", out)
+	}
+}
