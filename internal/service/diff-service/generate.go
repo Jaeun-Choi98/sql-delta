@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"sqldelta/internal/config"
-	"sqldelta/internal/db/entity"
+	"sqldelta/internal/repository/entity"
 )
 
 // 하나의 DDL 문

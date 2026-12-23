@@ -5,7 +5,7 @@ import (
 	"regexp"
 	"strings"
 
-	"sqldelta/internal/db/entity"
+	"sqldelta/internal/repository/entity"
 )
 
 type mariaDialect struct {

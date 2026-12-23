@@ -4,7 +4,7 @@ import (
 	"sort"
 	"strings"
 
-	"sqldelta/internal/db/entity"
+	"sqldelta/internal/repository/entity"
 )
 
 // 위상 정렬. deps[a] = a 가 먼저 필요로 하는 항목들.

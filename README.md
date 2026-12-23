@@ -20,10 +20,12 @@ MariaDB/Oracle/PostgreSQL/Tibero 스키마 DDL 도구입니다. 같은 종류의
 ## 빌드
 
 빌드는 인터넷이 되는 개발 장비에서 합니다 (Go 모듈을 내려받음). 폐쇄망에는 빌드한 바이너리와 `cmd/server/build/`만 가져갑니다.
+웹 서버는 먼저 관리자 계정 파일을 만들어야 합니다 (아래 "관리자 계정").
 
 ```sh
-go build -o sqldelta-server ./cmd/server   # 웹 서버
-go build -o sqldelta ./cmd/sqldelta        # CLI
+go run ./cmd/authgen                                 # 처음 한 번 (internal/config/auth.json)
+go build -o cmd/server/sqldelta-server ./cmd/server  # 웹 서버
+go build -o sqldelta ./cmd/sqldelta                  # CLI
 ```
 
 ### Tibero 접속
@@ -51,16 +53,33 @@ Tibero는 ODBC로만 접속할 수 있어, ODBC를 쓰는 부분을 별도 실�
 
 한글이 깨진다는 오류가 나면 환경변수 `TB_NLS_LANG`을 확인합니다 (지정하지 않으면 `UTF8`로 실행).
 
-### 로그인 계정
+### 관리자 계정
 
-웹 로그인 계정은 설정 파일이 아니라 바이너리에 고정됩니다. 기본값은 `admin` / `admin1234`입니다.
-운영 배포 전에 빌드 옵션으로 바꾸십시오.
+관리자 계정은 `internal/config/auth.json`에 해시로만 저장되어 웹 서버 바이너리에 포함됩니다 (평문 ID, 비밀번호는 남지 않음).
+이 파일은 커밋하지 않으므로 **웹 서버를 빌드하기 전에** 저장소 루트에서 만듭니다. 이름, 아이디, 비밀번호를 차례로 입력합니다.
 
 ```sh
-go build \
-  -ldflags "-X sqldelta/internal/config.AdminID=<아이디> -X sqldelta/internal/config.AdminPassword=<비밀번호>" \
-  -o sqldelta-server ./cmd/server
+go run ./cmd/authgen          # internal/config/auth.json 생성 (비밀번호는 8자 이상, 72바이트 이하)
+go build -o cmd/server/sqldelta-server ./cmd/server
 ```
+
+- `auth.json`이 없거나 예시 값 그대로면 웹 서버가 시작되지 않습니다. 기본 계정은 없습니다.
+- 관리자 계정을 바꾸려면 `authgen`을 다시 실행하고 다시 빌드합니다.
+- `authgen`은 기존 `auth.json`의 `idHashKey`를 그대로 씁니다. 이 키가 바뀌면 등록된 사용자를 모두 찾을 수 없게 되므로, 빌드 장비를 옮길 때는 `auth.json`을 함께 보관하십시오.
+- 입력한 비밀번호가 화면에 보입니다. 다른 사람이 보지 않는 곳에서 실행하십시오.
+
+### 사용자 관리
+
+관리자로 로그인하면 상단의 "사용자 관리"에서 일반 사용자를 추가·삭제하고 비밀번호를 재설정합니다.
+일반 사용자는 비교, 추출, 변환, 쿼리 화면을 쓸 수 있고 사용자 관리는 할 수 없습니다.
+
+- 사용자는 실행 파일 폴더의 `data/user.json`에 저장됩니다 (`[STORAGE] DATADIR`로 변경). 이 파일도 ID와 비밀번호는 해시만 저장합니다.
+- 비밀번호를 잊으면 관리자가 재설정합니다. 기존 비밀번호는 확인할 수 없습니다.
+- 삭제하거나 재설정하면 그 사용자는 즉시 로그아웃됩니다.
+- 로그인 세션은 서버 메모리에 있어 서버를 다시 시작하면 다시 로그인해야 합니다. 유효 시간은 `[AUTH] SESSION_HOURS`(기본 8시간)입니다.
+- 같은 IP에서 로그인에 5번 연속 실패하면 1분 동안 로그인할 수 없습니다.
+- `data/user.json`은 백업 대상입니다. Windows에서는 파일 권한이 적용되지 않으므로 폴더 권한으로 다른 계정의 접근을 막으십시오.
+- 같은 `data/` 폴더를 웹 서버 두 개가 함께 쓰면 안 됩니다.
 
 ### 웹 화면 빌드
 
@@ -96,12 +115,18 @@ go test ./...
 
 ## 실행: 웹 서버
 
-`cmd/server/` 폴더에서 실행합니다 (`env.ini`, `build/`, `log/`를 상대 경로로 찾습니다).
+`env.ini`, `build/`, `data/`, `log/`는 **실행 파일이 있는 폴더**에서 찾습니다. 어느 폴더에서 실행하든, 서비스나 작업 스케줄러로 실행하든 같습니다.
+배포할 때는 실행 파일, `env.ini`, `build/`를 한 폴더에 둡니다. `data/`와 `log/`는 실행 중에 만들어집니다.
 
 ```sh
 cp example.env.ini cmd/server/env.ini   # [REST] PORT 등 확인
-cd cmd/server
-./sqldelta-server
+./cmd/server/sqldelta-server
+```
+
+`go run`은 실행 파일을 임시 폴더에 만들므로, 개발할 때는 기준 폴더를 지정합니다.
+
+```sh
+cd cmd/server && go run . -base-dir .
 ```
 
 브라우저에서 `http://<서버>:<PORT>/`로 접속해 로그인합니다.
@@ -203,15 +228,15 @@ MariaDB 이벤트, Oracle/Tibero 패키지/잡, PostgreSQL 타입/도메인/구�
 
 비교와 추출은 같은 쿼리로 스키마를 읽습니다. 쿼리는 `.sql` 파일로 두고 빌드할 때 바이너리에 포함합니다 (`go:embed`).
 
-- MariaDB: `internal/db/db-handler/maria/queries/` (`information_schema`, `SHOW CREATE`)
-- Oracle: `internal/db/db-handler/oracle/queries/` (`ALL_*` 딕셔너리 뷰)
-- PostgreSQL: `internal/db/db-handler/postgres/queries/` (`pg_catalog`)
-- Tibero: `internal/db/db-handler/tibero/queries/` (`ALL_*` 정적 뷰)
+- MariaDB: `internal/repository/repo/maria/queries/` (`information_schema`, `SHOW CREATE`)
+- Oracle: `internal/repository/repo/oracle/queries/` (`ALL_*` 딕셔너리 뷰)
+- PostgreSQL: `internal/repository/repo/postgres/queries/` (`pg_catalog`)
+- Tibero: `internal/repository/repo/tibero/queries/` (`ALL_*` 정적 뷰)
 
 쿼리 전체를 정리한 가이드는 `cmd/server/QUERIES.md`이고, 웹 화면 상단의 "쿼리" 메뉴에서도 볼 수 있습니다
 (스키마 이름을 입력하면 바인드 자리를 그 값으로 바꿔 보여 주고, 쿼리별로 복사할 수 있습니다).
-`QUERIES.md`는 `.sql` 파일에서 자동으로 만듭니다. `.sql`을 고친 뒤 `go generate ./internal/db/db-handler`를 실행하십시오
-(다시 만들지 않으면 `go test`가 실패합니다). 순서는 `internal/db/db-handler/queries.go`의 `queryOrder`를 따릅니다.
+`QUERIES.md`는 `.sql` 파일에서 자동으로 만듭니다. `.sql`을 고친 뒤 `go generate ./internal/repository/repo`를 실행하십시오
+(다시 만들지 않으면 `go test`가 실패합니다). 순서는 `internal/repository/repo/queries.go`의 `queryOrder`를 따릅니다.
 
 각 파일 머리 주석의 첫 줄은 제목, 나머지 줄은 바인드 안내입니다. 바인드 자리(MariaDB `?`, Oracle `:1`/`:2`, PostgreSQL `$1`, Tibero `?`)에 스키마 이름(Oracle, Tibero 는 대문자)을
 넣으면 `mariadb`/`sqlplus`/`psql`에서 그대로 실행해 볼 수 있습니다. `sequence.sql`, `show_create.sql`은 식별자를 `%s` 자리에 넣는 형식입니다.

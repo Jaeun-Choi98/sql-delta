@@ -2,7 +2,9 @@ package config
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/go-ini/ini"
 )
@@ -19,11 +21,22 @@ const (
 	DropExecute = "execute" // 실행문으로 출력
 )
 
+// 데이터 저장 방식 ([STORAGE] MODE)
+const (
+	StorageFile = "file"
+	StorageDB   = "db"
+)
+
 type Configuration struct {
 	// 웹 서버 (cmd/server)
 	RestIp     string
 	RestPort   string
 	DeployMode int
+
+	BaseDir     string        // env.ini, data/, log/, build/ 의 기준 폴더 (웹 서버: 실행 파일 폴더)
+	StorageMode string        // file, db
+	DataDir     string        // file 모드 데이터 폴더 (절대 경로)
+	SessionTTL  time.Duration // 로그인 세션 유효 시간
 
 	// CLI (cmd/sqldelta)
 	Source DatabaseConfig // 기준 DB: 이 상태로 맞춘다
@@ -58,6 +71,7 @@ type DatabaseConfig struct {
 	Timeout     int    // 접속 타임아웃(초)
 }
 
+// path 의 폴더를 기준 폴더(BaseDir)로 삼는다. 상대 경로 설정(DATADIR)은 이 폴더를 기준으로 푼다.
 func NewConfiguration(path string) (*Configuration, error) {
 	cfgFile, err := ini.Load(path)
 	if err != nil {
@@ -81,6 +95,25 @@ func NewConfiguration(path string) (*Configuration, error) {
 			Connection: cfgFile.Section("TIBERO").Key("CONNECTION").MustString(DefaultTiberoConnection),
 		},
 		LogLevel: cfgFile.Section("LOG").Key("LEVEL").MustString("INFO"),
+
+		StorageMode: strings.ToLower(strings.TrimSpace(cfgFile.Section("STORAGE").Key("MODE").MustString(StorageFile))),
+		SessionTTL:  time.Duration(cfgFile.Section("AUTH").Key("SESSION_HOURS").MustInt(8)) * time.Hour,
+	}
+
+	base, err := filepath.Abs(filepath.Dir(path))
+	if err != nil {
+		return nil, err
+	}
+	config.BaseDir = base
+	config.DataDir = filepath.Clean(cfgFile.Section("STORAGE").Key("DATADIR").MustString("./data"))
+	if !filepath.IsAbs(config.DataDir) {
+		config.DataDir = filepath.Join(base, config.DataDir)
+	}
+	if config.StorageMode != StorageFile && config.StorageMode != StorageDB {
+		return nil, fmt.Errorf("[STORAGE] MODE must be file or db, got %q", config.StorageMode)
+	}
+	if config.SessionTTL <= 0 {
+		return nil, fmt.Errorf("[AUTH] SESSION_HOURS must be greater than 0")
 	}
 
 	// 따옴표 없이 쓰면 ini 가 첫 ; 뒤를 주석으로 버린다

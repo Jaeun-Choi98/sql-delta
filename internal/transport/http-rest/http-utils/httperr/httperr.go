@@ -17,6 +17,9 @@ const (
 	UNAUTHORIZED_CODE = http.StatusUnauthorized
 	BADREQUEST_CODE   = http.StatusBadRequest
 	INNER_ERROR_CODE  = http.StatusInternalServerError
+	FORBIDDEN_CODE    = http.StatusForbidden
+	CONFLICT_CODE     = http.StatusConflict
+	TOO_MANY_CODE     = http.StatusTooManyRequests
 )
 
 var (
@@ -24,6 +27,9 @@ var (
 	UNAUTHORIZED = NewHttpError(UNAUTHORIZED_CODE)
 	BADREQUEST   = NewHttpError(BADREQUEST_CODE)
 	INNER_ERROR  = NewHttpError(INNER_ERROR_CODE)
+	FORBIDDEN    = NewHttpError(FORBIDDEN_CODE)
+	CONFLICT     = NewHttpError(CONFLICT_CODE)
+	TOO_MANY     = NewHttpError(TOO_MANY_CODE)
 )
 
 func NewHttpError(code int) *HttpError {

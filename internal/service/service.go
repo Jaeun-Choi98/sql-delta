@@ -5,7 +5,7 @@ import (
 	"errors"
 
 	"sqldelta/internal/config"
-	dbhandler "sqldelta/internal/db/db-handler"
+	"sqldelta/internal/repository/repo"
 	diffservice "sqldelta/internal/service/diff-service"
 	transformservice "sqldelta/internal/service/transform-service"
 )
@@ -24,5 +24,5 @@ type APIServiceInterface interface {
 	// 스크립트에 TABLESPACE(oracle)와 스키마 식별자를 넣는다.
 	Transform(script string, opt transformservice.Options) (*transformservice.Result, error)
 	// 비교/추출에 쓰는 카탈로그 조회 쿼리 (queries/*.sql)
-	Queries(dbType string) ([]dbhandler.Query, error)
+	Queries(dbType string) ([]repo.Query, error)
 }

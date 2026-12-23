@@ -55,8 +55,16 @@ export interface ScriptResult {
   warnings: string[]
 }
 
+// 백엔드 response.MeResponse
 export interface User {
   name: string
+  admin: boolean
+}
+
+// 백엔드 response.UserResponse (관리자 전용)
+export interface ManagedUser {
+  name: string
+  idHash: string
 }
 
 export function login(id: string, password: string): Promise<User> {
@@ -69,6 +77,22 @@ export function logout(): Promise<unknown> {
 
 export function me(): Promise<User> {
   return request<User>('/api/auth/me')
+}
+
+export function listUsers(): Promise<ManagedUser[]> {
+  return request<ManagedUser[]>('/api/users')
+}
+
+export function addUser(name: string, id: string, password: string): Promise<unknown> {
+  return request<unknown>('/api/users', { method: 'POST', body: { name, id, password } })
+}
+
+export function deleteUser(idHash: string): Promise<unknown> {
+  return request<unknown>(`/api/users/${encodeURIComponent(idHash)}`, { method: 'DELETE' })
+}
+
+export function resetPassword(idHash: string, password: string): Promise<unknown> {
+  return request<unknown>(`/api/users/${encodeURIComponent(idHash)}/password`, { method: 'PUT', body: { password } })
 }
 
 export function testConnection(database: DatabaseInput): Promise<unknown> {

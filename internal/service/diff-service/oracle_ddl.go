@@ -6,7 +6,7 @@ import (
 	"strings"
 
 	"sqldelta/internal/config"
-	"sqldelta/internal/db/entity"
+	"sqldelta/internal/repository/entity"
 )
 
 type oracleDialect struct {

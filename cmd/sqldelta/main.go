@@ -20,7 +20,7 @@ import (
 	"syscall"
 
 	"sqldelta/internal/config"
-	"sqldelta/internal/db/db-handler/tibero"
+	"sqldelta/internal/repository/repo/tibero"
 	diffservice "sqldelta/internal/service/diff-service"
 	transformservice "sqldelta/internal/service/transform-service"
 

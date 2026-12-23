@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"sqldelta/internal/config"
-	dbhandler "sqldelta/internal/db/db-handler"
-	"sqldelta/internal/db/entity"
+	"sqldelta/internal/repository/entity"
+	"sqldelta/internal/repository/repo"
 
 	"github.com/Jaeun-Choi98/modules/logger"
 )
@@ -105,7 +105,7 @@ func Run(ctx context.Context, cfg *config.Configuration, outPath string) (*Outpu
 
 // 접속만 확인한다.
 func TestConnection(cfg config.DatabaseConfig) error {
-	ex, err := dbhandler.NewExtractor(cfg)
+	ex, err := repo.NewExtractor(cfg)
 	if err != nil {
 		return err
 	}
@@ -114,7 +114,7 @@ func TestConnection(cfg config.DatabaseConfig) error {
 
 func extract(ctx context.Context, label string, cfg config.DatabaseConfig) (*entity.Schema, error) {
 	logger.Infof("[%s] connecting %s", label, cfg.Describe())
-	ex, err := dbhandler.NewExtractor(cfg)
+	ex, err := repo.NewExtractor(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("%s connect: %w", label, err)
 	}

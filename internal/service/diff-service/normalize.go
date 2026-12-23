@@ -4,7 +4,7 @@ import (
 	"regexp"
 	"strings"
 
-	"sqldelta/internal/db/entity"
+	"sqldelta/internal/repository/entity"
 )
 
 // 정규화 결과: 비교용 문자열과 참조 식별자 집합

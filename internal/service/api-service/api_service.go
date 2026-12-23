@@ -4,8 +4,8 @@ import (
 	"context"
 
 	"sqldelta/internal/config"
-	dbhandler "sqldelta/internal/db/db-handler"
 	"sqldelta/internal/infra/cache"
+	"sqldelta/internal/repository/repo"
 	"sqldelta/internal/service"
 	diffservice "sqldelta/internal/service/diff-service"
 	transformservice "sqldelta/internal/service/transform-service"
@@ -51,6 +51,6 @@ func (s *APIService) Transform(script string, opt transformservice.Options) (*tr
 	return transformservice.Transform(script, opt)
 }
 
-func (s *APIService) Queries(dbType string) ([]dbhandler.Query, error) {
-	return dbhandler.Queries(dbType)
+func (s *APIService) Queries(dbType string) ([]repo.Query, error) {
+	return repo.Queries(dbType)
 }

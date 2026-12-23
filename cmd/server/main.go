@@ -1,13 +1,16 @@
 // sqldelta 웹 서버: 브라우저에서 두 DB 스키마를 비교하고 동기화 스크립트를 받는다.
-// cmd/server/ 에서 실행한다 (env.ini, log/, build/ 가 상대 경로).
+// env.ini, data/, log/, build/ 는 실행 파일이 있는 폴더를 기준으로 찾는다 (작업 디렉터리와 무관).
+// go run 은 실행 파일을 임시 폴더에 만들므로 개발할 때는 cmd/server/ 에서 -base-dir . 를 지정한다.
 package main
 
 import (
 	"context"
 	"errors"
+	"flag"
 	"log"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -22,7 +25,15 @@ import (
 const restartDelay = 3 * time.Second
 
 func main() {
-	cfg, err := config.NewConfiguration("env.ini")
+	baseDir := flag.String("base-dir", "", "env.ini, data/, log/, build/ 의 기준 폴더. 비우면 실행 파일이 있는 폴더")
+	flag.Parse()
+
+	base, err := resolveBaseDir(*baseDir)
+	if err != nil {
+		log.Printf("[Main] failed to resolve base dir, err: %v", err)
+		os.Exit(1)
+	}
+	cfg, err := config.NewConfiguration(filepath.Join(base, "env.ini"))
 	if err != nil {
 		log.Printf("[Main] failed to create new configuration, err: %v", err)
 		os.Exit(1)
@@ -30,7 +41,7 @@ func main() {
 
 	level, levelErr := logger.ParseLevel(cfg.LogLevel)
 	if _, err := logger.Init(logger.Options{
-		Dir:        logger.DefaultDir,
+		Dir:        filepath.Join(cfg.BaseDir, logger.DefaultDir),
 		Level:      level,
 		MaxAgeDays: logger.DefaultMaxAgeDays,
 		Console:    os.Stderr,
@@ -41,7 +52,7 @@ func main() {
 	if levelErr != nil {
 		logger.Warnf("[Main] %v, fallback to %s", levelErr, level)
 	}
-	logger.Infof("[Main] log level: %s", level)
+	logger.Infof("[Main] log level: %s, base dir: %s", level, cfg.BaseDir)
 
 	if cfg.DeployMode == config.PRODUCT {
 		gin.SetMode(gin.ReleaseMode)
@@ -126,4 +137,18 @@ func waitRestart(d time.Duration) bool {
 	case <-ctx.Done():
 		return false
 	}
+}
+
+func resolveBaseDir(dir string) (string, error) {
+	if dir != "" {
+		return filepath.Abs(dir)
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return "", err
+	}
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = resolved
+	}
+	return filepath.Dir(exe), nil
 }

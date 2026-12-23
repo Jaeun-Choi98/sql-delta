@@ -6,14 +6,16 @@ import ExtractPage from './pages/ExtractPage'
 import LoginPage from './pages/LoginPage'
 import QueryPage from './pages/QueryPage'
 import TransformPage from './pages/TransformPage'
+import UsersPage from './pages/UsersPage'
 import styles from './App.module.css'
 
-// 화면 (주소의 #compare, #extract, #transform, #queries)
+// 화면 (주소의 #compare, #extract, #transform, #queries, #users)
 const PAGES = [
-  { id: 'compare', label: '비교' },
-  { id: 'extract', label: '추출' },
-  { id: 'transform', label: '스크립트 변환' },
-  { id: 'queries', label: '쿼리' },
+  { id: 'compare', label: '비교', admin: false },
+  { id: 'extract', label: '추출', admin: false },
+  { id: 'transform', label: '스크립트 변환', admin: false },
+  { id: 'queries', label: '쿼리', admin: false },
+  { id: 'users', label: '사용자 관리', admin: true },
 ] as const
 type PageId = (typeof PAGES)[number]['id']
 
@@ -75,13 +77,18 @@ export default function App() {
       return <LoginPage onLogin={(user) => setAuth({ status: 'user', user })} />
   }
 
+  const isAdmin = auth.user.admin
+  const pages = PAGES.filter((p) => isAdmin || !p.admin)
+  // 관리자가 아니면 #users 로 들어와도 비교 화면을 보여준다 (권한은 서버가 검사)
+  const current = pages.some((p) => p.id === page) ? page : 'compare'
+
   return (
     <>
       <header className={styles.header}>
         <span className={styles.brand}>sqldelta</span>
         <nav className={styles.nav} aria-label="메뉴">
-          {PAGES.map((p) => (
-            <a key={p.id} href={`#${p.id}`} aria-current={page === p.id ? 'page' : undefined}>
+          {pages.map((p) => (
+            <a key={p.id} href={`#${p.id}`} aria-current={current === p.id ? 'page' : undefined}>
               {p.label}
             </a>
           ))}
@@ -91,18 +98,23 @@ export default function App() {
         <button type="button" onClick={doLogout}>로그아웃</button>
       </header>
       {/* 화면을 옮겨도 입력과 결과가 남도록 숨기기만 한다 */}
-      <div hidden={page !== 'compare'}>
+      <div hidden={current !== 'compare'}>
         <ComparePage />
       </div>
-      <div hidden={page !== 'extract'}>
+      <div hidden={current !== 'extract'}>
         <ExtractPage />
       </div>
-      <div hidden={page !== 'transform'}>
+      <div hidden={current !== 'transform'}>
         <TransformPage />
       </div>
-      <div hidden={page !== 'queries'}>
+      <div hidden={current !== 'queries'}>
         <QueryPage />
       </div>
+      {isAdmin && (
+        <div hidden={current !== 'users'}>
+          <UsersPage />
+        </div>
+      )}
     </>
   )
 }

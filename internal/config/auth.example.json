@@ -1,0 +1,8 @@
+{
+  "idHashKey": "<32바이트 이상 랜덤 값, hex>",
+  "admin": {
+    "name": "관리자",
+    "idHash": "<해시>",
+    "pwdHash": "<해시>"
+  }
+}

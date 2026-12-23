@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"sqldelta/internal/db/entity"
+	"sqldelta/internal/repository/entity"
 )
 
 // 변경 동작

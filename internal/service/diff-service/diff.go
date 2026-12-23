@@ -4,7 +4,7 @@ import (
 	"sort"
 	"strings"
 
-	"sqldelta/internal/db/entity"
+	"sqldelta/internal/repository/entity"
 )
 
 // 비교 결과. Source 상태로 맞추기 위해 Target 에 적용할 변경 목록이다.

@@ -25,3 +25,10 @@ web/node_modules/
 .DS_Store
 .idea/
 .vscode/
+
+# 관리자 계정 (cmd/authgen 으로 생성. 형식은 internal/config/auth.example.json)
+internal/config/auth.json
+
+# 실행 중 생성되는 데이터 (data/db/ 는 db 모드 스키마 소스라 커밋)
+**/data/*
+!**/data/db/

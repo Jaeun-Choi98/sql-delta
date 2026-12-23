@@ -13,6 +13,16 @@ type LoginRequest struct {
 	Password string `json:"password"`
 }
 
+type AddUserRequest struct {
+	Name     string `json:"name"`
+	ID       string `json:"id"`
+	Password string `json:"password"`
+}
+
+type PasswordRequest struct {
+	Password string `json:"password"`
+}
+
 type DatabaseRequest struct {
 	Type        string `json:"type"` // maria, oracle, postgres, tibero
 	Host        string `json:"host"`

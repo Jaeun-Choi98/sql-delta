@@ -2,14 +2,14 @@ package controller
 
 import (
 	"context"
-	"crypto/subtle"
 	"errors"
 	"net/http"
+	"path/filepath"
 
 	"sqldelta/internal/config"
 	"sqldelta/internal/service"
+	authservice "sqldelta/internal/service/auth-service"
 	"sqldelta/internal/transport/http-rest/http-utils/httperr"
-	"sqldelta/internal/transport/http-rest/http-utils/jwt"
 	"sqldelta/internal/transport/http-rest/middleware"
 	"sqldelta/internal/transport/http-rest/request"
 	"sqldelta/internal/transport/http-rest/response"
@@ -19,16 +19,22 @@ import (
 )
 
 type Controller struct {
-	Router     *gin.Engine
-	ApiService service.APIServiceInterface
-	Config     *config.Configuration
+	Router      *gin.Engine
+	ApiService  service.APIServiceInterface
+	AuthService *authservice.AuthService
+	Config      *config.Configuration
 }
 
-func NewController(router *gin.Engine, apiService service.APIServiceInterface, config *config.Configuration) *Controller {
+func NewController(router *gin.Engine, apiService service.APIServiceInterface, authService *authservice.AuthService, config *config.Configuration) *Controller {
+	// X-Forwarded-For 를 믿지 않는다 (로그인 실패 제한을 IP 위조로 피하지 못하게)
+	if err := router.SetTrustedProxies(nil); err != nil {
+		logger.Warnf("[REST] set trusted proxies: %v", err)
+	}
 	controller := &Controller{
-		Router:     router,
-		ApiService: apiService,
-		Config:     config,
+		Router:      router,
+		ApiService:  apiService,
+		AuthService: authService,
+		Config:      config,
 	}
 	controller.RoutePath()
 	return controller
@@ -40,10 +46,11 @@ func (c *Controller) RoutePath() {
 
 	api := c.Router.Group("/api")
 	api.POST("/auth/login", c.HandleLogin)
-	api.POST("/auth/logout", c.HandleLogout)
 
+	// 로그인을 제외한 모든 /api 는 세션이 필요하다
 	auth := api.Group("")
-	auth.Use(middleware.JWTMiddleware())
+	auth.Use(middleware.SessionMiddleware(c.AuthService))
+	auth.POST("/auth/logout", c.HandleLogout)
 	auth.GET("/auth/me", c.HandleMe)
 	auth.POST("/connection/test", c.HandleConnectionTest)
 	auth.POST("/compare", c.HandleCompare)
@@ -52,54 +59,15 @@ func (c *Controller) RoutePath() {
 	auth.POST("/transform", c.HandleTransform)
 	auth.GET("/queries/:type", c.HandleQueries)
 
+	admin := auth.Group("")
+	admin.Use(middleware.AdminMiddleware())
+	admin.GET("/users", c.HandleListUsers)
+	admin.POST("/users", c.HandleAddUser)
+	admin.DELETE("/users/:idHash", c.HandleDeleteUser)
+	admin.PUT("/users/:idHash/password", c.HandleResetPassword)
+
 	// 웹 화면 (web/ 빌드 결과물)
-	c.Router.Use(middleware.SpaHandlerRoot("build"))
-}
-
-func (c *Controller) HandleLogin(ctx *gin.Context) {
-	var req request.LoginRequest
-	if err := ctx.ShouldBindJSON(&req); err != nil {
-		ctx.Error(httperr.BADREQUEST.Add(err, response.INVAILD_DATA.Add("요청 형식이 올바르지 않습니다")))
-		return
-	}
-
-	idOK := subtle.ConstantTimeCompare([]byte(req.ID), []byte(config.AdminID)) == 1
-	pwOK := subtle.ConstantTimeCompare([]byte(req.Password), []byte(config.AdminPassword)) == 1
-	if !idOK || !pwOK {
-		logger.Warnf("[REST] login failed: id=%q, remote=%s", req.ID, ctx.ClientIP())
-		ctx.Error(httperr.UNAUTHORIZED.Add(errors.New("[REST] invalid login"), response.INVALID_LOGIN.Add("아이디 또는 비밀번호가 올바르지 않습니다")))
-		return
-	}
-
-	token, err := jwt.NewJwtHS256(req.ID)
-	if err != nil {
-		ctx.Error(httperr.INNER_ERROR.Add(err, response.FAIL.Add("로그인 처리 중 오류가 발생했습니다")))
-		return
-	}
-	setJwtCookie(ctx, token, int(jwt.TTL.Seconds()))
-	logger.Infof("[REST] login: id=%q, remote=%s", req.ID, ctx.ClientIP())
-	ctx.JSON(http.StatusOK, response.SUCCESS.Add(gin.H{"name": req.ID}))
-}
-
-func (c *Controller) HandleLogout(ctx *gin.Context) {
-	setJwtCookie(ctx, "", -1)
-	ctx.JSON(http.StatusOK, response.SUCCESS)
-}
-
-func (c *Controller) HandleMe(ctx *gin.Context) {
-	ctx.JSON(http.StatusOK, response.SUCCESS.Add(gin.H{"name": ctx.GetString("name")}))
-}
-
-func setJwtCookie(ctx *gin.Context, value string, maxAge int) {
-	http.SetCookie(ctx.Writer, &http.Cookie{
-		Name:     middleware.JwtCookie,
-		Value:    value,
-		MaxAge:   maxAge,
-		Path:     "/",
-		HttpOnly: true,
-		SameSite: http.SameSiteStrictMode,
-		Secure:   ctx.Request.TLS != nil,
-	})
+	c.Router.Use(middleware.SpaHandlerRoot(filepath.Join(c.Config.BaseDir, "build")))
 }
 
 func (c *Controller) HandleConnectionTest(ctx *gin.Context) {

@@ -6,7 +6,7 @@ import (
 	"time"
 
 	"sqldelta/internal/config"
-	"sqldelta/internal/db/entity"
+	"sqldelta/internal/repository/entity"
 )
 
 func TestNormalizeIgnoresCommentsWhitespaceCase(t *testing.T) {

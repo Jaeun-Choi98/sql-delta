@@ -13,7 +13,7 @@ import (
 	"fmt"
 	"os"
 
-	"sqldelta/internal/db/db-handler/tibero"
+	"sqldelta/internal/repository/repo/tibero"
 
 	_ "github.com/alexbrainman/odbc"
 )

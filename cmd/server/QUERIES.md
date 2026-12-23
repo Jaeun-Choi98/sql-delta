@@ -1,7 +1,7 @@
 # 카탈로그 조회 쿼리
 
-> 이 파일은 `internal/db/db-handler/{maria,oracle,postgres,tibero}/queries/*.sql` 에서 자동으로 만듭니다. 직접 고치지 마십시오.
-> 쿼리나 설명을 바꾸려면 .sql 파일을 고친 뒤 `go generate ./internal/db/db-handler` 를 실행합니다.
+> 이 파일은 `internal/repository/repo/{maria,oracle,postgres,tibero}/queries/*.sql` 에서 자동으로 만듭니다. 직접 고치지 마십시오.
+> 쿼리나 설명을 바꾸려면 .sql 파일을 고친 뒤 `go generate ./internal/repository/repo` 를 실행합니다.
 
 비교와 추출은 아래 쿼리로 스키마 정보를 읽습니다. 쿼리는 서버/CLI 바이너리에 포함되어 있고,
 웹 화면의 "쿼리" 메뉴에서도 같은 내용을 볼 수 있습니다.
