@@ -41,16 +41,16 @@ func (c *Controller) HandleLogin(ctx *gin.Context) {
 		return
 	}
 
-	setSessionCookie(ctx, token, int(c.AuthService.TTL().Seconds()))
+	c.setSessionCookie(ctx, token, int(c.AuthService.TTL().Seconds()))
 	logger.Infof("[REST] login: name=%q, admin=%v, remote=%s", sess.Name, sess.Admin, ctx.ClientIP())
 	ctx.JSON(http.StatusOK, response.SUCCESS.Add(response.MeResponse{Name: sess.Name, Admin: sess.Admin}))
 }
 
 func (c *Controller) HandleLogout(ctx *gin.Context) {
-	if cookie, err := ctx.Request.Cookie(middleware.SessionCookie); err == nil {
+	if cookie, err := ctx.Request.Cookie(c.Config.SessionName); err == nil {
 		c.AuthService.Logout(cookie.Value)
 	}
-	setSessionCookie(ctx, "", -1)
+	c.setSessionCookie(ctx, "", -1)
 	ctx.JSON(http.StatusOK, response.SUCCESS)
 }
 
@@ -59,9 +59,9 @@ func (c *Controller) HandleMe(ctx *gin.Context) {
 	ctx.JSON(http.StatusOK, response.SUCCESS.Add(response.MeResponse{Name: sess.Name, Admin: sess.Admin}))
 }
 
-func setSessionCookie(ctx *gin.Context, value string, maxAge int) {
+func (c *Controller) setSessionCookie(ctx *gin.Context, value string, maxAge int) {
 	http.SetCookie(ctx.Writer, &http.Cookie{
-		Name:     middleware.SessionCookie,
+		Name:     c.Config.SessionName,
 		Value:    value,
 		MaxAge:   maxAge,
 		Path:     "/",

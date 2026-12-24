@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -21,6 +22,12 @@ const (
 	DropExecute = "execute" // 실행문으로 출력
 )
 
+// 세션 쿠키 이름 기본값. 쿠키는 포트를 구분하지 않으므로 같은 호스트에 여러 개 띄우면 인스턴스마다 바꾼다.
+const DefaultSessionName = "sqldelta-session"
+
+// <프로젝트명>-session. 프로젝트명은 영문 소문자, 숫자, 하이픈
+var sessionNamePattern = regexp.MustCompile(`^[a-z0-9]+(-[a-z0-9]+)*-session$`)
+
 // 데이터 저장 방식 ([STORAGE] MODE)
 const (
 	StorageFile = "file"
@@ -37,6 +44,7 @@ type Configuration struct {
 	StorageMode string        // file, db
 	DataDir     string        // file 모드 데이터 폴더 (절대 경로)
 	SessionTTL  time.Duration // 로그인 세션 유효 시간
+	SessionName string        // 세션 쿠키 이름 (같은 호스트의 다른 포트 서버와 겹치지 않게)
 
 	// CLI (cmd/sqldelta)
 	Source DatabaseConfig // 기준 DB: 이 상태로 맞춘다
@@ -98,6 +106,7 @@ func NewConfiguration(path string) (*Configuration, error) {
 
 		StorageMode: strings.ToLower(strings.TrimSpace(cfgFile.Section("STORAGE").Key("MODE").MustString(StorageFile))),
 		SessionTTL:  time.Duration(cfgFile.Section("AUTH").Key("SESSION_HOURS").MustInt(8)) * time.Hour,
+		SessionName: strings.TrimSpace(cfgFile.Section("AUTH").Key("SESSION_COOKIE").MustString(DefaultSessionName)),
 	}
 
 	base, err := filepath.Abs(filepath.Dir(path))
@@ -111,6 +120,9 @@ func NewConfiguration(path string) (*Configuration, error) {
 	}
 	if config.StorageMode != StorageFile && config.StorageMode != StorageDB {
 		return nil, fmt.Errorf("[STORAGE] MODE must be file or db, got %q", config.StorageMode)
+	}
+	if !sessionNamePattern.MatchString(config.SessionName) {
+		return nil, fmt.Errorf("[AUTH] SESSION_COOKIE must be <project>-session (lowercase letters, digits, hyphens), got %q", config.SessionName)
 	}
 	if config.SessionTTL <= 0 {
 		return nil, fmt.Errorf("[AUTH] SESSION_HOURS must be greater than 0")

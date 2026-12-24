@@ -49,7 +49,7 @@ func (c *Controller) RoutePath() {
 
 	// 로그인을 제외한 모든 /api 는 세션이 필요하다
 	auth := api.Group("")
-	auth.Use(middleware.SessionMiddleware(c.AuthService))
+	auth.Use(middleware.SessionMiddleware(c.AuthService, c.Config.SessionName))
 	auth.POST("/auth/logout", c.HandleLogout)
 	auth.GET("/auth/me", c.HandleMe)
 	auth.POST("/connection/test", c.HandleConnectionTest)

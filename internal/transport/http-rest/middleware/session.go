@@ -10,15 +10,12 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-const (
-	SessionCookie = "session"
-	sessionKey    = "session"
-)
+const sessionKey = "session" // gin 컨텍스트 키
 
-// 쿠키의 세션 토큰을 확인한다. 통과하면 컨텍스트에 세션과 "name" 을 넣는다.
-func SessionMiddleware(auth *authservice.AuthService) gin.HandlerFunc {
+// 쿠키(이름은 [AUTH] SESSION_COOKIE)의 세션 토큰을 확인한다. 통과하면 컨텍스트에 세션과 "name" 을 넣는다.
+func SessionMiddleware(auth *authservice.AuthService, cookieName string) gin.HandlerFunc {
 	return func(ctx *gin.Context) {
-		cookie, err := ctx.Request.Cookie(SessionCookie)
+		cookie, err := ctx.Request.Cookie(cookieName)
 		if err != nil {
 			unauthorized(ctx, errors.New("[REST] session cookie not found"))
 			return

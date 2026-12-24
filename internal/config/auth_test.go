@@ -54,3 +54,15 @@ func TestAuthHashes(t *testing.T) {
 		t.Fatal("IsAdmin")
 	}
 }
+
+func TestSessionNamePattern(t *testing.T) {
+	for name, ok := range map[string]bool{
+		"sqldelta-session": true, "sqldelta-dev-session": true, "app2-session": true,
+		"session": false, "-session": false, "sid": false, "token": false, "Sqldelta-session": false,
+		"sqldelta--session": false, "sqldelta_session": false, "sqldelta session": false, "": false,
+	} {
+		if sessionNamePattern.MatchString(name) != ok {
+			t.Fatalf("%q: want %v", name, ok)
+		}
+	}
+}
