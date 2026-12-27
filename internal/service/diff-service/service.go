@@ -20,14 +20,26 @@ type Output struct {
 	Script      string
 	Warnings    []string
 	FileName    string    // 기본 파일 이름 sync_<source>_to_<target>_<시각>.sql
-	ERDs        []ERDFile // 추출만: Mermaid ERD. 한도를 넘으면 여러 개
+	ERDs        []ERDFile // 추출만: Mermaid ERD (테이블과 관계). 한도를 넘으면 여러 개
+	ERDColumns  []ERDFile // 추출만: 컬럼까지 넣은 ERD
 	GeneratedAt time.Time
 	meta        scriptMeta
 }
 
 type ERDFile struct {
 	ERDDiagram
-	FileName string // extract_<schema>_<시각>.mmd, 여러 개면 ..._erd<n>.mmd
+	FileName string // <base>.mmd, 여러 개면 <base><n>.mmd
+}
+
+func erdFiles(base string, diagrams []ERDDiagram) []ERDFile {
+	files := make([]ERDFile, len(diagrams))
+	for i, d := range diagrams {
+		files[i] = ERDFile{ERDDiagram: d, FileName: base + ".mmd"}
+		if len(diagrams) > 1 {
+			files[i].FileName = fmt.Sprintf("%s%d.mmd", base, i+1)
+		}
+	}
+	return files
 }
 
 // 메타데이터 추출 → 비교 → 스크립트 생성
@@ -76,15 +88,9 @@ func Extract(ctx context.Context, db config.DatabaseConfig) (*Output, error) {
 	}
 	out.Script, out.Warnings = Render(result, out.meta)
 	base := fmt.Sprintf("extract_%s_%s", db.SchemaName(), now.Format("20060102_150405"))
-	for i, d := range ERD(src, fmt.Sprintf("sqldelta ERD: %s (%s)", db.Describe(), now.Format("2006-01-02 15:04:05"))) {
-		out.ERDs = append(out.ERDs, ERDFile{ERDDiagram: d})
-		out.ERDs[i].FileName = base + ".mmd"
-	}
-	if len(out.ERDs) > 1 {
-		for i := range out.ERDs {
-			out.ERDs[i].FileName = fmt.Sprintf("%s_erd%d.mmd", base, i+1)
-		}
-	}
+	erdTitle := fmt.Sprintf("sqldelta ERD: %s (%s)", db.Describe(), now.Format("2006-01-02 15:04:05"))
+	out.ERDs = erdFiles(base+"_erd", ERD(src, erdTitle, false))
+	out.ERDColumns = erdFiles(base+"_erd_columns", ERD(src, erdTitle, true))
 	return out, nil
 }
 

@@ -56,13 +56,22 @@ type ERDResponse struct {
 	Relations int    `json:"relations"`
 }
 
+func newERDResponses(files []diffservice.ERDFile) []ERDResponse {
+	out := make([]ERDResponse, 0, len(files))
+	for _, d := range files {
+		out = append(out, ERDResponse{Title: d.Title, Code: d.Code, FileName: d.FileName, Tables: d.Tables, Relations: d.Rels})
+	}
+	return out
+}
+
 type ExtractResponse struct {
 	DBType      string                  `json:"dbType"`
 	GeneratedAt string                  `json:"generatedAt"`
 	FileName    string                  `json:"fileName"`
 	Script      string                  `json:"script"`
-	ERDs        []ERDResponse           `json:"erds"`    // Mermaid ERD. 한도를 넘으면 여러 개
-	Objects     []diffservice.KindCount `json:"objects"` // 종류별 객체 수 (0 인 종류 제외)
+	ERDs        []ERDResponse           `json:"erds"`       // Mermaid ERD (테이블과 관계). 한도를 넘으면 여러 개
+	ERDColumns  []ERDResponse           `json:"erdColumns"` // 컬럼까지 넣은 ERD
+	Objects     []diffservice.KindCount `json:"objects"`    // 종류별 객체 수 (0 인 종류 제외)
 	Warnings    []string                `json:"warnings"`
 }
 
@@ -71,16 +80,13 @@ func NewExtractResponse(out *diffservice.Output) ExtractResponse {
 	if objects == nil {
 		objects = []diffservice.KindCount{}
 	}
-	erds := make([]ERDResponse, 0, len(out.ERDs))
-	for _, d := range out.ERDs {
-		erds = append(erds, ERDResponse{Title: d.Title, Code: d.Code, FileName: d.FileName, Tables: d.Tables, Relations: d.Rels})
-	}
 	return ExtractResponse{
 		DBType:      string(out.Result.Source.DBType),
 		GeneratedAt: out.GeneratedAt.Format("2006-01-02 15:04:05"),
 		FileName:    out.FileName,
 		Script:      out.Script,
-		ERDs:        erds,
+		ERDs:        newERDResponses(out.ERDs),
+		ERDColumns:  newERDResponses(out.ERDColumns),
 		Objects:     objects,
 		Warnings:    nonNil(out.Warnings),
 	}

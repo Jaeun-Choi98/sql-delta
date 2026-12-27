@@ -139,7 +139,8 @@ export interface ExtractResult {
   generatedAt: string
   fileName: string
   script: string
-  erds: ErdDiagram[] // Mermaid 한도를 넘으면 여러 개
+  erds: ErdDiagram[] // 테이블과 관계. Mermaid 한도를 넘으면 여러 개
+  erdColumns: ErdDiagram[] // 컬럼까지 넣은 ERD
   objects: KindCount[]
   warnings: string[]
 }

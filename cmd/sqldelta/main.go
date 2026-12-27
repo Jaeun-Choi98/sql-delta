@@ -1,7 +1,7 @@
 // sqldelta: 두 DB 스키마(maria-maria, oracle-oracle, postgres-postgres, tibero-tibero)를 비교해 타겟을 소스와 같게 만드는 DDL 스크립트를 생성한다.
 //
 //	sqldelta -config env.ini [-out output/sync.sql]                        비교 ([SOURCE] → [TARGET])
-//	sqldelta -mode extract -config env.ini [-out ...] [변환 옵션]           [SOURCE] 스키마 DDL 추출
+//	sqldelta -mode extract -config env.ini [-out ...] [-erd-columns] [변환 옵션]  [SOURCE] 스키마 DDL, ERD 추출
 //	sqldelta -mode transform -type oracle -in a.sql [-out b.sql] 변환 옵션  스크립트 변환
 //
 // 변환 옵션: -table-ts, -index-ts (oracle, tibero), -schema
@@ -29,6 +29,7 @@ import (
 
 type flags struct {
 	mode, cfgPath, outPath, inPath, dbType, schema, tableTS, indexTS string
+	erdColumns                                                       bool
 }
 
 func main() {
@@ -45,6 +46,7 @@ func run() int {
 	flag.StringVar(&f.schema, "schema", "", "extract/transform: DDL 대상 이름에 붙일 스키마(oracle, tibero)/데이터베이스(maria)")
 	flag.StringVar(&f.tableTS, "table-ts", "", "extract/transform: 테이블 TABLESPACE (oracle, tibero)")
 	flag.StringVar(&f.indexTS, "index-ts", "", "extract/transform: 인덱스 TABLESPACE (oracle, tibero)")
+	flag.BoolVar(&f.erdColumns, "erd-columns", false, "extract: ERD 에 컬럼(타입, PK/FK/UK, 설명)도 넣는다")
 	flag.Parse()
 
 	switch f.mode {
@@ -145,13 +147,17 @@ func runExtract(ctx context.Context, cfg *config.Configuration, f flags) error {
 	if err := writeFile(path, script); err != nil {
 		return err
 	}
-	// ERD 는 스크립트와 같은 폴더에 저장한다. 하나면 <이름>.mmd, 여러 개면 <이름>_erd<n>.mmd
-	base := strings.TrimSuffix(path, filepath.Ext(path))
+	// ERD 는 스크립트와 같은 폴더에 저장한다. 하나면 <이름>_erd.mmd, 여러 개면 <이름>_erd<n>.mmd (-erd-columns 면 _erd_columns)
+	erds, suffix := out.ERDs, "_erd"
+	if f.erdColumns {
+		erds, suffix = out.ERDColumns, "_erd_columns"
+	}
+	base := strings.TrimSuffix(path, filepath.Ext(path)) + suffix
 	var erdPaths []string
-	for i, d := range out.ERDs {
+	for i, d := range erds {
 		p := base + ".mmd"
-		if len(out.ERDs) > 1 {
-			p = fmt.Sprintf("%s_erd%d.mmd", base, i+1)
+		if len(erds) > 1 {
+			p = fmt.Sprintf("%s%d.mmd", base, i+1)
 		}
 		if err := writeFile(p, d.Code); err != nil {
 			return err
@@ -166,7 +172,7 @@ func runExtract(ctx context.Context, cfg *config.Configuration, f flags) error {
 		fmt.Printf("ERD 가 Mermaid 한도를 넘어 %d개로 나눴습니다.\n", len(erdPaths))
 	}
 	for i, p := range erdPaths {
-		fmt.Printf("ERD(Mermaid)를 저장했습니다: %s (%s)\n", p, out.ERDs[i].Title)
+		fmt.Printf("ERD(Mermaid)를 저장했습니다: %s (%s)\n", p, erds[i].Title)
 	}
 	return nil
 }

@@ -142,6 +142,7 @@ function ExtractResultView({ result, options, onOptionsChange }: ResultProps) {
   const [notice, setNotice] = useState('')
   const [view, setView] = useState<View>('script')
   const [erdIndex, setErdIndex] = useState(0)
+  const [erdColumns, setErdColumns] = useState(false) // 새로 추출해도 유지한다
 
   // 새 추출 결과가 오면 적용 상태를 초기화한다
   useEffect(() => {
@@ -156,7 +157,8 @@ function ExtractResultView({ result, options, onOptionsChange }: ResultProps) {
   }
 
   const script = apply.status === 'applied' ? apply.script : result.script
-  const erd = result.erds[Math.min(erdIndex, result.erds.length - 1)]
+  const erds = erdColumns ? result.erdColumns : result.erds
+  const erd = erds[Math.min(erdIndex, erds.length - 1)]
   const shown = view === 'erd' && erd ? erd.code : script
   const shownFile = view === 'erd' && erd ? erd.fileName : result.fileName
   const warnings = apply.status === 'applied' ? [...result.warnings, ...apply.warnings] : result.warnings
@@ -250,7 +252,19 @@ function ExtractResultView({ result, options, onOptionsChange }: ResultProps) {
 
       {view === 'erd' && (
         <div className={styles.apply}>
-          {result.erds.length > 1 && (
+          <label className={styles.check}>
+            <input
+              type="checkbox"
+              checked={erdColumns}
+              onChange={(e) => {
+                setErdColumns(e.target.checked)
+                setErdIndex(0)
+                setNotice('')
+              }}
+            />
+            컬럼 표시
+          </label>
+          {erds.length > 1 && (
             <div className={styles.erdPick}>
               <label htmlFor="extract-erd">다이어그램</label>
               <select
@@ -261,18 +275,19 @@ function ExtractResultView({ result, options, onOptionsChange }: ResultProps) {
                   setNotice('')
                 }}
               >
-                {result.erds.map((d, i) => (
+                {erds.map((d, i) => (
                   <option key={d.fileName} value={i}>
-                    {`${i + 1}/${result.erds.length} · ${d.title}`}
+                    {`${i + 1}/${erds.length} · ${d.title}`}
                   </option>
                 ))}
               </select>
             </div>
           )}
           <p className="muted">
-            테이블과 외래키 관계만 넣습니다 (컬럼, 인덱스 제외). Mermaid 를 지원하는 문서 도구(마크다운 편집기, 위키 등)에 붙여 넣으면 그림으로 보입니다.
-            {result.erds.length > 1 &&
-              ` Mermaid 글자 수 한도(50,000자)를 넘어 외래키로 이어진 테이블끼리 ${formatNumber(result.erds.length)}개로 나눴습니다. 복사와 다운로드는 고른 다이어그램만 합니다.`}
+            {erdColumns ? '테이블, 컬럼(타입, PK/FK/UK, 설명), 외래키 관계를 넣습니다.' : '테이블과 외래키 관계만 넣습니다.'} 인덱스는 넣지 않습니다.
+            Mermaid 를 지원하는 문서 도구(마크다운 편집기, 위키 등)에 붙여 넣으면 그림으로 보입니다.
+            {erds.length > 1 &&
+              ` Mermaid 글자 수 한도(50,000자)를 넘어 외래키로 이어진 테이블끼리 ${formatNumber(erds.length)}개로 나눴습니다. 복사와 다운로드는 고른 다이어그램만 합니다.`}
           </p>
         </div>
       )}

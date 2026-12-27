@@ -9,12 +9,19 @@ import (
 	"sqldelta/internal/repository/entity"
 )
 
-// Mermaid erDiagram 에서 따옴표 없이 쓸 수 있는 엔티티 이름
-var mermaidWord = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]*$`)
+// Mermaid erDiagram 에 쓸 수 있는 이름/타입 (영문자로 시작, 영문자·숫자·_·-, 타입은 ()·[] 도 허용)
+var (
+	mermaidWord    = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_-]*$`)
+	mermaidBadType = regexp.MustCompile(`[^A-Za-z0-9_\-\[\]()]`)
+	mermaidBadName = regexp.MustCompile(`[^A-Za-z0-9_-]`)
+)
 
 // Mermaid 는 다이어그램 하나가 기본 50,000자를 넘으면 "Maximum text size in diagram exceeded" 로 그리지 않는다.
 // 여유를 두고 40,000자로 나눈다. (maxEdges 500 은 flowchart 에만 적용되어 ER 에는 해당 없음)
 var erdMaxChars = 40000
+
+// 관계를 왼쪽→오른쪽으로 놓는다. 한 부모의 자식들이 세로로 쌓여 그림이 옆으로 길어지지 않는다.
+const erdDirection = "direction LR"
 
 // ERDDiagram 은 Mermaid erDiagram 하나다. 한도를 넘으면 여러 개로 나뉜다.
 type ERDDiagram struct {
@@ -30,22 +37,28 @@ type erdPart struct {
 	tables int      // 테이블 수
 	rels   []string // 관계선
 	notes  []string // 그리지 않은 관계 주석
-	alone  []string // 관계 없는 테이블
+	blocks []string // 엔티티 정의 (컬럼 표시면 컬럼 블록, 아니면 관계 없는 테이블 이름)
 	piece  string   // 큰 묶음을 자른 조각이면 "k/n"
+	chars  int
 }
 
-func (p *erdPart) size() int {
-	n := 0
-	for _, l := range slices.Concat(p.rels, p.notes, p.alone) {
-		n += len([]rune(l)) + 5 // 들여쓰기, 줄바꿈
+func (p *erdPart) add(list *[]string, text string) {
+	if text == "" {
+		return
 	}
-	return n
+	*list = append(*list, text)
+	p.chars += erdSize(text)
 }
 
-// ERD 는 테이블과 외래키 관계만 Mermaid erDiagram 코드로 만든다.
-// 컬럼, 인덱스, 뷰, 시퀀스, 코드 객체는 넣지 않는다.
+// 줄마다 들여쓰기 4칸과 줄바꿈을 더한 글자 수 (Mermaid 는 글자 수로 센다)
+func erdSize(text string) int {
+	return len([]rune(text)) + 5*(strings.Count(text, "\n")+1)
+}
+
+// ERD 는 테이블과 외래키 관계를 Mermaid erDiagram 코드로 만든다. columns 면 컬럼(타입, PK/FK/UK, 설명)도 넣는다.
+// 인덱스, 뷰, 시퀀스, 코드 객체는 넣지 않는다.
 // Mermaid 한도를 넘으면 FK 로 이어진 테이블끼리 묶어 여러 다이어그램으로 나눈다. 항상 하나 이상을 돌려준다.
-func ERD(s *entity.Schema, title string) []ERDDiagram {
+func ERD(s *entity.Schema, title string, columns bool) []ERDDiagram {
 	names := make([]string, 0, len(s.Tables))
 	for n := range s.Tables {
 		names = append(names, n)
@@ -63,7 +76,7 @@ func ERD(s *entity.Schema, title string) []ERDDiagram {
 		root[n] = find(root[n])
 		return root[n]
 	}
-	type rel struct{ child, line string }
+	type rel struct{ child, parent, line string }
 	var rels, notes []rel
 	related := map[string]bool{}
 	for _, n := range names {
@@ -73,67 +86,101 @@ func ERD(s *entity.Schema, title string) []ERDDiagram {
 				continue
 			}
 			if c.RefSchema != "" && c.RefSchema != s.Name {
-				notes = append(notes, rel{n, fmt.Sprintf("%%%% %s.%s -> %s.%s (다른 스키마 참조, 그리지 않음)", t.Name, c.Name, c.RefSchema, c.RefTable)})
+				notes = append(notes, rel{child: n, line: fmt.Sprintf("%%%% %s.%s -> %s.%s (다른 스키마 참조, 그리지 않음)", t.Name, c.Name, c.RefSchema, c.RefTable)})
 				continue
 			}
 			parent := findTable(s, c.RefTable)
 			if parent == nil {
-				notes = append(notes, rel{n, fmt.Sprintf("%%%% %s.%s -> %s (추출되지 않은 테이블, 그리지 않음)", t.Name, c.Name, c.RefTable)})
+				notes = append(notes, rel{child: n, line: fmt.Sprintf("%%%% %s.%s -> %s (추출되지 않은 테이블, 그리지 않음)", t.Name, c.Name, c.RefTable)})
 				continue
 			}
-			rels = append(rels, rel{n, relationship(s, t, parent, c)})
+			rels = append(rels, rel{n, parent.Name, relationship(s, t, parent, c)})
 			related[n], related[parent.Name] = true, true
 			root[find(n)] = find(parent.Name)
 		}
 	}
 
-	groups := map[string]*erdPart{}
-	var order []*erdPart
-	group := func(n string) *erdPart {
-		r := find(n)
-		g := groups[r]
-		if g == nil {
-			g = &erdPart{first: n}
-			groups[r] = g
-			order = append(order, g)
+	// 엔티티 정의: 컬럼 표시면 컬럼 블록. 아니면 관계 없는 테이블만 이름을 적는다 (관계에 나온 테이블은 저절로 그려진다)
+	block := func(n string) string {
+		switch {
+		case columns:
+			return entityBlock(s, s.Tables[n])
+		case !related[n]:
+			return entityName(n)
 		}
-		return g
-	}
-	for _, n := range names { // 이름순이므로 first 는 묶음의 이름순 첫 테이블
-		g := group(n)
-		g.tables++
-		if !related[n] {
-			// 관계가 없는 테이블은 이름만 적는다 (관계에 나온 테이블은 따로 적지 않아도 그려진다)
-			g.alone = append(g.alone, entityName(n))
-		}
-	}
-	for _, r := range rels {
-		g := group(r.child)
-		g.rels = append(g.rels, r.line)
-	}
-	for _, r := range notes {
-		g := group(r.child)
-		g.notes = append(g.notes, r.line)
+		return ""
 	}
 
-	// 너무 큰 묶음은 관계선 순서대로 자른다. 자른 경계의 테이블은 양쪽 그림에 모두 나온다.
+	type group struct {
+		tables      []string
+		rels, notes []rel
+	}
+	groups := map[string]*group{}
+	var order []*group
+	for _, n := range names { // 이름순이므로 tables[0] 은 묶음의 이름순 첫 테이블
+		r := find(n)
+		if groups[r] == nil {
+			groups[r] = &group{}
+			order = append(order, groups[r])
+		}
+		groups[r].tables = append(groups[r].tables, n)
+	}
+	for _, r := range rels {
+		g := groups[find(r.child)]
+		g.rels = append(g.rels, r)
+	}
+	for _, r := range notes {
+		g := groups[find(r.child)]
+		g.notes = append(g.notes, r)
+	}
+
 	var parts []*erdPart
 	for _, g := range order {
-		if g.size() <= erdMaxChars {
-			parts = append(parts, g)
+		whole := &erdPart{first: g.tables[0], tables: len(g.tables)}
+		for _, r := range g.rels {
+			whole.add(&whole.rels, r.line)
+		}
+		for _, r := range g.notes {
+			whole.add(&whole.notes, r.line)
+		}
+		for _, n := range g.tables {
+			whole.add(&whole.blocks, block(n))
+		}
+		if whole.chars <= erdMaxChars {
+			parts = append(parts, whole)
 			continue
 		}
+
+		// 너무 큰 묶음은 관계선 순서대로 자른다. 경계의 테이블은 양쪽 그림에 모두 나온다 (컬럼 표시면 정의도 양쪽에).
 		var pieces []*erdPart
-		cur := &erdPart{first: g.first, tables: g.tables}
-		for _, l := range g.rels {
-			if len(cur.rels) > 0 && cur.size()+len([]rune(l))+5 > erdMaxChars {
-				pieces = append(pieces, cur)
-				cur = &erdPart{first: g.first, tables: g.tables}
+		var cur *erdPart
+		var seen map[string]bool
+		for _, r := range g.rels {
+			cost := erdSize(r.line)
+			for _, n := range []string{r.child, r.parent} {
+				if cur == nil || !seen[n] {
+					if b := block(n); b != "" {
+						cost += erdSize(b)
+					}
+				}
 			}
-			cur.rels = append(cur.rels, l)
+			if cur == nil || (len(cur.rels) > 0 && cur.chars+cost > erdMaxChars) {
+				cur = &erdPart{first: g.tables[0]}
+				seen = map[string]bool{}
+				pieces = append(pieces, cur)
+			}
+			cur.add(&cur.rels, r.line)
+			for _, n := range []string{r.child, r.parent} {
+				if !seen[n] {
+					seen[n] = true
+					cur.tables++
+					cur.add(&cur.blocks, block(n))
+				}
+			}
 		}
-		cur.notes = g.notes
-		pieces = append(pieces, cur)
+		for _, r := range g.notes {
+			cur.add(&cur.notes, r.line)
+		}
 		for i, p := range pieces {
 			p.piece = fmt.Sprintf("%d/%d", i+1, len(pieces))
 		}
@@ -159,9 +206,9 @@ func ERD(s *entity.Schema, title string) []ERDDiagram {
 	for _, p := range parts {
 		placed := false
 		for i, d := range diagrams {
-			nc := p.size()
+			nc := p.chars
 			for _, q := range d {
-				nc += q.size()
+				nc += q.chars
 			}
 			if p.piece == "" && d[0].piece == "" && nc <= erdMaxChars {
 				diagrams[i] = append(d, p)
@@ -188,7 +235,7 @@ func ERD(s *entity.Schema, title string) []ERDDiagram {
 		case len(diagrams) == 1:
 			dg.Title = fmt.Sprintf("테이블 %d개, 관계 %d개", dg.Tables, dg.Rels)
 		case d[0].piece != "":
-			dg.Title = fmt.Sprintf("%s 묶음 %s (관계가 많아 나눔), 관계 %d개", d[0].first, d[0].piece, dg.Rels)
+			dg.Title = fmt.Sprintf("%s 묶음 %s (관계가 많아 나눔), 테이블 %d개, 관계 %d개", d[0].first, d[0].piece, dg.Tables, dg.Rels)
 		default:
 			dg.Title = fmt.Sprintf("%s 등 테이블 %d개, 관계 %d개", d[0].first, dg.Tables, dg.Rels)
 		}
@@ -207,12 +254,85 @@ func ERD(s *entity.Schema, title string) []ERDDiagram {
 }
 
 func writeDiagram(b *strings.Builder, parts []*erdPart) {
-	b.WriteString("erDiagram\n")
+	b.WriteString("erDiagram\n    " + erdDirection + "\n")
 	for _, p := range parts {
-		for _, l := range slices.Concat(p.rels, p.notes, p.alone) {
+		for _, l := range slices.Concat(p.rels, p.notes) {
 			b.WriteString("    " + l + "\n")
 		}
 	}
+	for _, p := range parts {
+		for _, blk := range p.blocks {
+			for _, l := range strings.Split(blk, "\n") {
+				b.WriteString("    " + l + "\n")
+			}
+		}
+	}
+}
+
+// 컬럼 블록 (들여쓰기 없이). 테이블 설명은 주석으로 앞에 둔다.
+func entityBlock(s *entity.Schema, t *entity.Table) string {
+	var lines []string
+	if t.Comment != "" {
+		lines = append(lines, fmt.Sprintf("%%%% %s: %s", t.Name, oneLine(t.Comment)))
+	}
+	if len(t.Columns) == 0 {
+		return strings.Join(append(lines, entityName(t.Name)), "\n")
+	}
+	lines = append(lines, entityName(t.Name)+" {")
+	uks := uniqueKeys(t)
+	for i, c := range t.Columns {
+		var keys []string
+		if t.PrimaryKey != nil && contains(s, t.PrimaryKey.Columns, c.Name) {
+			keys = append(keys, "PK")
+		}
+		if slices.ContainsFunc(t.Constraints, func(con *entity.Constraint) bool {
+			return con.Type == entity.ConForeign && contains(s, con.Columns, c.Name)
+		}) {
+			keys = append(keys, "FK")
+		}
+		if slices.ContainsFunc(uks, func(u []string) bool { return contains(s, u, c.Name) }) {
+			keys = append(keys, "UK")
+		}
+		name, comment := attrName(c.Name, i+1), c.Comment
+		if name != c.Name { // 바꾼 이름이면 원래 이름을 설명 앞에 남긴다
+			comment = strings.TrimSuffix(c.Name+": "+comment, ": ")
+		}
+		line := "    " + attrType(c.Type) + " " + name
+		if len(keys) > 0 {
+			line += " " + strings.Join(keys, ", ")
+		}
+		if comment != "" {
+			line += " " + quote(comment)
+		}
+		lines = append(lines, line)
+	}
+	return strings.Join(append(lines, "}"), "\n")
+}
+
+// 타입: 공백과 쉼표는 _ 로 바꾸고 쓸 수 없는 문자는 뺀다. ex) NUMBER(10,2) → NUMBER(10_2)
+func attrType(t string) string {
+	t = strings.NewReplacer(" ", "_", ",", "_").Replace(strings.TrimSpace(t))
+	t = mermaidBadType.ReplaceAllString(t, "")
+	if t == "" {
+		return "unknown"
+	}
+	if !(t[0] >= 'A' && t[0] <= 'Z' || t[0] >= 'a' && t[0] <= 'z' || t[0] == '_') {
+		t = "t_" + t
+	}
+	return t
+}
+
+// 컬럼 이름: 쓸 수 없는 문자(한글 등)는 _ 로 바꾼다 (Mermaid 는 속성 이름을 따옴표로 감쌀 수 없음).
+// 남는 글자가 없으면 col<순번> 으로 한다. 원래 이름은 호출한 쪽이 설명에 남긴다.
+func attrName(n string, pos int) string {
+	out := mermaidBadName.ReplaceAllString(n, "_")
+	if strings.Trim(out, "_-") == "" {
+		return fmt.Sprintf("col%d", pos)
+	}
+	if !(out[0] >= 'A' && out[0] <= 'Z' || out[0] >= 'a' && out[0] <= 'z' || out[0] == '_') {
+		out = "_" + out
+	}
+	return out
 }
 
 func findTable(s *entity.Schema, name string) *entity.Table {
