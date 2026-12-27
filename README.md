@@ -201,6 +201,8 @@ Oracle 비교 결과 화면에서는 테이블/인덱스 테이블스페이스�
 MariaDB 이벤트, Oracle/Tibero 패키지/잡, PostgreSQL 타입/도메인/구체화된 뷰. 객체 이름에는 스키마와 `TABLESPACE`를 붙이지 않으며, 뷰·프로시저 본문 안의 자기 스키마 접두어도 지웁니다.
 
 - 웹: "추출" 메뉴에서 접속 정보를 입력하고 "추출". 결과 화면에서 테이블스페이스/스키마를 입력하고 "적용"하면 스크립트 변환을 거친 결과를 받을 수 있습니다 (MariaDB, Oracle, Tibero).
+- ERD: 추출하면 테이블, 컬럼, PK/FK/UK, 외래키 관계를 Mermaid `erDiagram` 코드로도 만듭니다. 웹은 결과 화면의 "ERD (Mermaid)"에서 복사하거나 `.mmd`로 내려받고, CLI는 스크립트와 같은 이름의 `.mmd` 파일로 저장합니다.
+  뷰, 시퀀스, 프로시저 등은 넣지 않습니다. Mermaid에서 쓸 수 없는 컬럼 이름(한글, `#` 등)은 바꾸고 원래 이름을 설명에 남기며, 다른 스키마를 참조하는 외래키는 주석으로만 남깁니다.
 - CLI: `env.ini`의 `[SOURCE]`를 추출합니다. 변환 옵션을 함께 줄 수 있습니다 (MariaDB, Oracle, Tibero).
   ```sh
   ./sqldelta -mode extract -config env.ini [-out output/app.sql] [-schema DST] [-table-ts APP_DATA] [-index-ts APP_IDX]

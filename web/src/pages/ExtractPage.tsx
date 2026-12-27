@@ -135,9 +135,12 @@ interface ResultProps {
   onOptionsChange: (value: TransformValues) => void
 }
 
+type View = 'script' | 'erd'
+
 function ExtractResultView({ result, options, onOptionsChange }: ResultProps) {
   const [apply, setApply] = useState<ApplyState>({ status: 'idle' })
   const [notice, setNotice] = useState('')
+  const [view, setView] = useState<View>('script')
 
   // 새 추출 결과가 오면 적용 상태를 초기화한다
   useEffect(() => {
@@ -145,7 +148,14 @@ function ExtractResultView({ result, options, onOptionsChange }: ResultProps) {
     setNotice('')
   }, [result])
 
+  const changeView = (v: View) => {
+    setView(v)
+    setNotice('')
+  }
+
   const script = apply.status === 'applied' ? apply.script : result.script
+  const shown = view === 'erd' ? result.erd : script
+  const shownFile = view === 'erd' ? result.erdFileName : result.fileName
   const warnings = apply.status === 'applied' ? [...result.warnings, ...apply.warnings] : result.warnings
   const type = result.dbType
 
@@ -165,7 +175,7 @@ function ExtractResultView({ result, options, onOptionsChange }: ResultProps) {
     }
   }
 
-  const copy = async () => setNotice((await copyText(script)) ? '복사되었습니다' : '복사하지 못했습니다. 다운로드를 이용하십시오')
+  const copy = async () => setNotice((await copyText(shown)) ? '복사되었습니다' : '복사하지 못했습니다. 다운로드를 이용하십시오')
 
   if (result.objects.length === 0) {
     return (
@@ -185,7 +195,16 @@ function ExtractResultView({ result, options, onOptionsChange }: ResultProps) {
         <span className={styles.spacer} />
         {notice && <span className="muted">{notice}</span>}
         <button type="button" onClick={copy}>복사</button>
-        <button type="button" onClick={() => downloadText(result.fileName, script)}>다운로드</button>
+        <button type="button" onClick={() => downloadText(shownFile, shown)}>다운로드</button>
+      </div>
+
+      <div className={styles.views} role="group" aria-label="결과 형식">
+        <button type="button" className={view === 'script' ? styles.active : undefined} aria-pressed={view === 'script'} onClick={() => changeView('script')}>
+          DDL 스크립트
+        </button>
+        <button type="button" className={view === 'erd' ? styles.active : undefined} aria-pressed={view === 'erd'} onClick={() => changeView('erd')}>
+          ERD (Mermaid)
+        </button>
       </div>
 
       {warnings.length > 0 && (
@@ -199,7 +218,7 @@ function ExtractResultView({ result, options, onOptionsChange }: ResultProps) {
         </div>
       )}
 
-      {type !== 'postgres' && (
+      {view === 'script' && type !== 'postgres' && (
         <form onSubmit={submit} className={styles.apply}>
           <div className={styles.applyRow}>
             <TransformOptions
@@ -226,7 +245,14 @@ function ExtractResultView({ result, options, onOptionsChange }: ResultProps) {
         </form>
       )}
 
-      <ScriptView script={script} />
+      {view === 'erd' && (
+        <p className="muted">
+          테이블, 컬럼, PK/FK/UK, 외래키 관계만 넣습니다. Mermaid 를 지원하는 문서 도구(마크다운 편집기, 위키 등)에 붙여 넣으면 그림으로 보입니다.
+          Mermaid 에서 쓸 수 없는 컬럼 이름(한글 등)은 바꾸고 원래 이름을 설명에 남깁니다.
+        </p>
+      )}
+
+      <ScriptView script={shown} label={view === 'erd' ? 'ERD (Mermaid)' : undefined} />
     </div>
   )
 }

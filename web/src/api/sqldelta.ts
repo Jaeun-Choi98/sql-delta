@@ -130,6 +130,8 @@ export interface ExtractResult {
   generatedAt: string
   fileName: string
   script: string
+  erd: string // Mermaid erDiagram 코드
+  erdFileName: string
   objects: KindCount[]
   warnings: string[]
 }

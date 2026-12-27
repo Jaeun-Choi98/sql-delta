@@ -145,10 +145,16 @@ func runExtract(ctx context.Context, cfg *config.Configuration, f flags) error {
 	if err := writeFile(path, script); err != nil {
 		return err
 	}
+	// ERD 는 스크립트와 같은 폴더, 같은 이름의 .mmd 로 저장한다
+	erdPath := strings.TrimSuffix(path, filepath.Ext(path)) + ".mmd"
+	if err := writeFile(erdPath, out.ERD); err != nil {
+		return err
+	}
 	for _, c := range diffservice.ObjectCounts(out.Result) {
 		fmt.Printf("%-14s %d\n", c.Kind, c.Count)
 	}
 	fmt.Printf("스크립트를 저장했습니다: %s\n", path)
+	fmt.Printf("ERD(Mermaid)를 저장했습니다: %s\n", erdPath)
 	return nil
 }
 

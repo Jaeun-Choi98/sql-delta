@@ -20,6 +20,8 @@ type Output struct {
 	Script      string
 	Warnings    []string
 	FileName    string // 기본 파일 이름 sync_<source>_to_<target>_<시각>.sql
+	ERD         string // 추출만: Mermaid erDiagram 코드
+	ERDFileName string // 추출만: extract_<schema>_<시각>.mmd
 	GeneratedAt time.Time
 	meta        scriptMeta
 }
@@ -65,10 +67,12 @@ func Extract(ctx context.Context, db config.DatabaseConfig) (*Output, error) {
 	out := &Output{
 		Result:      result,
 		FileName:    fmt.Sprintf("extract_%s_%s.sql", db.SchemaName(), now.Format("20060102_150405")),
+		ERDFileName: fmt.Sprintf("extract_%s_%s.mmd", db.SchemaName(), now.Format("20060102_150405")),
 		GeneratedAt: now,
 		meta:        scriptMeta{Source: db.Describe(), DropMode: config.DropComment, GeneratedAt: now, Extract: true},
 	}
 	out.Script, out.Warnings = Render(result, out.meta)
+	out.ERD = ERD(src, fmt.Sprintf("sqldelta ERD: %s (%s)", db.Describe(), now.Format("2006-01-02 15:04:05")))
 	return out, nil
 }
 

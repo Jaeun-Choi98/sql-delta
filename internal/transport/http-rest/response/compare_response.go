@@ -53,7 +53,9 @@ type ExtractResponse struct {
 	GeneratedAt string                  `json:"generatedAt"`
 	FileName    string                  `json:"fileName"`
 	Script      string                  `json:"script"`
-	Objects     []diffservice.KindCount `json:"objects"` // 종류별 객체 수 (0 인 종류 제외)
+	ERD         string                  `json:"erd"`         // Mermaid erDiagram 코드
+	ERDFileName string                  `json:"erdFileName"` // .mmd
+	Objects     []diffservice.KindCount `json:"objects"`     // 종류별 객체 수 (0 인 종류 제외)
 	Warnings    []string                `json:"warnings"`
 }
 
@@ -67,6 +69,8 @@ func NewExtractResponse(out *diffservice.Output) ExtractResponse {
 		GeneratedAt: out.GeneratedAt.Format("2006-01-02 15:04:05"),
 		FileName:    out.FileName,
 		Script:      out.Script,
+		ERD:         out.ERD,
+		ERDFileName: out.ERDFileName,
 		Objects:     objects,
 		Warnings:    nonNil(out.Warnings),
 	}
