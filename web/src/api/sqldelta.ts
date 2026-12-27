@@ -124,14 +124,22 @@ export interface KindCount {
   count: number
 }
 
+// 백엔드 response.ERDResponse
+export interface ErdDiagram {
+  title: string
+  code: string // Mermaid erDiagram 코드
+  fileName: string // .mmd
+  tables: number
+  relations: number
+}
+
 // 백엔드 response.ExtractResponse
 export interface ExtractResult {
   dbType: DbType
   generatedAt: string
   fileName: string
   script: string
-  erd: string // Mermaid erDiagram 코드
-  erdFileName: string
+  erds: ErdDiagram[] // Mermaid 한도를 넘으면 여러 개
   objects: KindCount[]
   warnings: string[]
 }

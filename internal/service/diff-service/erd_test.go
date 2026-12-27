@@ -51,31 +51,80 @@ func TestERD(t *testing.T) {
 	}
 	s.Tables["한글 테이블"] = &entity.Table{Name: "한글 테이블", Columns: []*entity.Column{{Name: "값", Type: "enum('a','b')"}, {Name: "이름", Type: "int", Comment: "설명"}}}
 
-	got := ERD(s, "test")
-	for _, want := range []string{
-		"%% test\nerDiagram\n",
-		`    DEPT |o..o{ EMP : "FK_EMP_DEPT"`,
-		`    EMP ||--o| EMP_DETAIL : "FK_DETAIL_EMP"`,
-		`    EMP ||..o| BADGE : "FK_BADGE_EMP"`,
-		"        NUMBER EMP_ID FK, UK\n",
-		"        VARCHAR2(10) CODE\n",
-		"    %% EMP.FK_EMP_X -> HR.PEOPLE (다른 스키마 참조, 그리지 않음)",
-		"    %% DEPT: 부서\n    DEPT {\n",
-		"        NUMBER(10_0) ID PK\n",
-		`        VARCHAR2(100_BYTE) NAME UK "부서 '이름'"`,
-		"        NUMBER DEPT_ID FK\n",
-		`        NUMBER MGR_ FK "MGR#"`,
-		"        NUMBER EMP_ID PK, FK\n",
-		`    "한글 테이블" {`,
-		`        enum(a_b) col1 "값"`,
-		`        int col2 "이름: 설명"`,
-	} {
-		if !strings.Contains(got, want) {
-			t.Errorf("missing %q in\n%s", want, got)
+	s.Tables["LOG"] = &entity.Table{Name: "LOG", Columns: []*entity.Column{{Name: "ID", Type: "NUMBER"}}}
+
+	ds := ERD(s, "test")
+	if len(ds) != 1 || ds[0].Tables != 6 || ds[0].Rels != 3 {
+		t.Fatalf("want one diagram with 6 tables, 3 rels: %+v", ds)
+	}
+	got := ds[0].Code
+	want := `%% test
+erDiagram
+    EMP ||..o| BADGE : "FK_BADGE_EMP"
+    DEPT |o..o{ EMP : "FK_EMP_DEPT"
+    EMP ||--o| EMP_DETAIL : "FK_DETAIL_EMP"
+    %% EMP.FK_EMP_X -> HR.PEOPLE (다른 스키마 참조, 그리지 않음)
+    LOG
+    "한글 테이블"
+`
+	if got != want {
+		t.Errorf("got\n%s\nwant\n%s", got, want)
+	}
+	// 컬럼, 인덱스는 넣지 않는다
+	for _, no := range []string{" {\n", "PK", "UK", "NUMBER", "부서"} {
+		if strings.Contains(got, no) {
+			t.Errorf("unexpected %q in\n%s", no, got)
 		}
 	}
-	// 관계가 엔티티 정의보다 먼저 나온다
-	if strings.Index(got, "FK_EMP_DEPT") > strings.Index(got, "DEPT {") {
-		t.Errorf("relationships must come first:\n%s", got)
+}
+
+// 한도를 넘으면 FK 로 이어진 테이블끼리 묶어 나눈다
+func TestERDSplit(t *testing.T) {
+	old := erdMaxChars
+	erdMaxChars = 100 // 관계선 한 줄 약 31자(들여쓰기 포함) → 관계 3개까지
+	defer func() { erdMaxChars = old }()
+
+	s := entity.NewSchema(entity.Maria, "app")
+	fk := func(child, parent string) {
+		t := s.Tables[child]
+		t.Constraints = append(t.Constraints, &entity.Constraint{Name: "fk_" + child + "_" + parent, Type: entity.ConForeign, Columns: []string{"p"}, RefTable: parent})
+	}
+	for _, n := range []string{"a1", "a2", "a3", "b1", "b2", "c1", "c2", "c3", "c4", "c5", "c6", "z"} {
+		s.Tables[n] = &entity.Table{Name: n, Columns: []*entity.Column{{Name: "p", Type: "int"}}}
+	}
+	fk("a2", "a1")
+	fk("a3", "a1") // a 묶음: 관계 2
+	fk("b2", "b1") // b 묶음: 관계 1
+	for _, c := range []string{"c2", "c3", "c4", "c5", "c6"} {
+		fk(c, "c1") // c 묶음: 관계 5 → 한도 3 이라 3 + 2 로 자른다
+	}
+
+	ds := ERD(s, "t")
+	var titles []string
+	for _, d := range ds {
+		titles = append(titles, d.Title)
+		body := 0
+		for _, l := range strings.Split(d.Code, "\n") {
+			if strings.HasPrefix(l, "    ") {
+				body += len([]rune(l)) + 1
+			}
+		}
+		if body > erdMaxChars {
+			t.Errorf("diagram over limit (%d): %s", body, d.Code)
+		}
+		if !strings.Contains(d.Code, "erDiagram\n") {
+			t.Errorf("no header: %s", d.Code)
+		}
+	}
+	want := []string{
+		"c1 묶음 1/2 (관계가 많아 나눔), 관계 3개",
+		"c1 묶음 2/2 (관계가 많아 나눔), 관계 2개",
+		"a1 등 테이블 6개, 관계 3개", // a 묶음(3) + b 묶음(2) + 관계 없는 z(1)
+	}
+	if strings.Join(titles, "|") != strings.Join(want, "|") {
+		t.Fatalf("titles:\n%s\nwant:\n%s", strings.Join(titles, "\n"), strings.Join(want, "\n"))
+	}
+	if !strings.Contains(ds[0].Code, "%% 다이어그램 1/3: ") {
+		t.Errorf("missing part header: %s", ds[0].Code)
 	}
 }

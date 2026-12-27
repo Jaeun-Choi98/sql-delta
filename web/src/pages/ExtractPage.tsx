@@ -141,11 +141,13 @@ function ExtractResultView({ result, options, onOptionsChange }: ResultProps) {
   const [apply, setApply] = useState<ApplyState>({ status: 'idle' })
   const [notice, setNotice] = useState('')
   const [view, setView] = useState<View>('script')
+  const [erdIndex, setErdIndex] = useState(0)
 
   // 새 추출 결과가 오면 적용 상태를 초기화한다
   useEffect(() => {
     setApply({ status: 'idle' })
     setNotice('')
+    setErdIndex(0)
   }, [result])
 
   const changeView = (v: View) => {
@@ -154,8 +156,9 @@ function ExtractResultView({ result, options, onOptionsChange }: ResultProps) {
   }
 
   const script = apply.status === 'applied' ? apply.script : result.script
-  const shown = view === 'erd' ? result.erd : script
-  const shownFile = view === 'erd' ? result.erdFileName : result.fileName
+  const erd = result.erds[Math.min(erdIndex, result.erds.length - 1)]
+  const shown = view === 'erd' && erd ? erd.code : script
+  const shownFile = view === 'erd' && erd ? erd.fileName : result.fileName
   const warnings = apply.status === 'applied' ? [...result.warnings, ...apply.warnings] : result.warnings
   const type = result.dbType
 
@@ -246,10 +249,32 @@ function ExtractResultView({ result, options, onOptionsChange }: ResultProps) {
       )}
 
       {view === 'erd' && (
-        <p className="muted">
-          테이블, 컬럼, PK/FK/UK, 외래키 관계만 넣습니다. Mermaid 를 지원하는 문서 도구(마크다운 편집기, 위키 등)에 붙여 넣으면 그림으로 보입니다.
-          Mermaid 에서 쓸 수 없는 컬럼 이름(한글 등)은 바꾸고 원래 이름을 설명에 남깁니다.
-        </p>
+        <div className={styles.apply}>
+          {result.erds.length > 1 && (
+            <div className={styles.erdPick}>
+              <label htmlFor="extract-erd">다이어그램</label>
+              <select
+                id="extract-erd"
+                value={erdIndex}
+                onChange={(e) => {
+                  setErdIndex(Number(e.target.value))
+                  setNotice('')
+                }}
+              >
+                {result.erds.map((d, i) => (
+                  <option key={d.fileName} value={i}>
+                    {`${i + 1}/${result.erds.length} · ${d.title}`}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+          <p className="muted">
+            테이블과 외래키 관계만 넣습니다 (컬럼, 인덱스 제외). Mermaid 를 지원하는 문서 도구(마크다운 편집기, 위키 등)에 붙여 넣으면 그림으로 보입니다.
+            {result.erds.length > 1 &&
+              ` Mermaid 글자 수 한도(50,000자)를 넘어 외래키로 이어진 테이블끼리 ${formatNumber(result.erds.length)}개로 나눴습니다. 복사와 다운로드는 고른 다이어그램만 합니다.`}
+          </p>
+        </div>
       )}
 
       <ScriptView script={shown} label={view === 'erd' ? 'ERD (Mermaid)' : undefined} />

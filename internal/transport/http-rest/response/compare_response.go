@@ -48,14 +48,21 @@ func NewCompareResponse(id string, out *diffservice.Output) CompareResponse {
 	}
 }
 
+type ERDResponse struct {
+	Title     string `json:"title"`
+	Code      string `json:"code"`
+	FileName  string `json:"fileName"`
+	Tables    int    `json:"tables"`
+	Relations int    `json:"relations"`
+}
+
 type ExtractResponse struct {
 	DBType      string                  `json:"dbType"`
 	GeneratedAt string                  `json:"generatedAt"`
 	FileName    string                  `json:"fileName"`
 	Script      string                  `json:"script"`
-	ERD         string                  `json:"erd"`         // Mermaid erDiagram 코드
-	ERDFileName string                  `json:"erdFileName"` // .mmd
-	Objects     []diffservice.KindCount `json:"objects"`     // 종류별 객체 수 (0 인 종류 제외)
+	ERDs        []ERDResponse           `json:"erds"`    // Mermaid ERD. 한도를 넘으면 여러 개
+	Objects     []diffservice.KindCount `json:"objects"` // 종류별 객체 수 (0 인 종류 제외)
 	Warnings    []string                `json:"warnings"`
 }
 
@@ -64,13 +71,16 @@ func NewExtractResponse(out *diffservice.Output) ExtractResponse {
 	if objects == nil {
 		objects = []diffservice.KindCount{}
 	}
+	erds := make([]ERDResponse, 0, len(out.ERDs))
+	for _, d := range out.ERDs {
+		erds = append(erds, ERDResponse{Title: d.Title, Code: d.Code, FileName: d.FileName, Tables: d.Tables, Relations: d.Rels})
+	}
 	return ExtractResponse{
 		DBType:      string(out.Result.Source.DBType),
 		GeneratedAt: out.GeneratedAt.Format("2006-01-02 15:04:05"),
 		FileName:    out.FileName,
 		Script:      out.Script,
-		ERD:         out.ERD,
-		ERDFileName: out.ERDFileName,
+		ERDs:        erds,
 		Objects:     objects,
 		Warnings:    nonNil(out.Warnings),
 	}

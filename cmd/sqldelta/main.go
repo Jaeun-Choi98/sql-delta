@@ -145,16 +145,29 @@ func runExtract(ctx context.Context, cfg *config.Configuration, f flags) error {
 	if err := writeFile(path, script); err != nil {
 		return err
 	}
-	// ERD 는 스크립트와 같은 폴더, 같은 이름의 .mmd 로 저장한다
-	erdPath := strings.TrimSuffix(path, filepath.Ext(path)) + ".mmd"
-	if err := writeFile(erdPath, out.ERD); err != nil {
-		return err
+	// ERD 는 스크립트와 같은 폴더에 저장한다. 하나면 <이름>.mmd, 여러 개면 <이름>_erd<n>.mmd
+	base := strings.TrimSuffix(path, filepath.Ext(path))
+	var erdPaths []string
+	for i, d := range out.ERDs {
+		p := base + ".mmd"
+		if len(out.ERDs) > 1 {
+			p = fmt.Sprintf("%s_erd%d.mmd", base, i+1)
+		}
+		if err := writeFile(p, d.Code); err != nil {
+			return err
+		}
+		erdPaths = append(erdPaths, p)
 	}
 	for _, c := range diffservice.ObjectCounts(out.Result) {
 		fmt.Printf("%-14s %d\n", c.Kind, c.Count)
 	}
 	fmt.Printf("스크립트를 저장했습니다: %s\n", path)
-	fmt.Printf("ERD(Mermaid)를 저장했습니다: %s\n", erdPath)
+	if len(erdPaths) > 1 {
+		fmt.Printf("ERD 가 Mermaid 한도를 넘어 %d개로 나눴습니다.\n", len(erdPaths))
+	}
+	for i, p := range erdPaths {
+		fmt.Printf("ERD(Mermaid)를 저장했습니다: %s (%s)\n", p, out.ERDs[i].Title)
+	}
 	return nil
 }
 
